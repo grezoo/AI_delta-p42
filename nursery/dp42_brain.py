@@ -301,6 +301,9 @@ class SovereignBrain:
             if not frames or (now - last_vis) < (0.9 if delta >= 0.25 else 2.8):
                 continue
             last_vis = now
+            if float(np.mean(frames[-1])) < 5.0:
+                self._publish_packet("VisualCortex", "Thalamus", "Sötét / fekete kamerakép (nincs látható fény vagy le van takarva a kamera).")
+                continue
             try:
                 import torch
                 from PIL import Image

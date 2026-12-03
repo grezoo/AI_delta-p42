@@ -10,19 +10,28 @@ from typing import Any, Callable, Dict, Optional
 _HTML = """<!doctype html>
 <html lang="hu"><head><meta charset="utf-8"><title>ΔP-42 V2 Live</title>
 <style>body{background:#0b111a;color:#e2e8f0;font-family:system-ui;margin:16px}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{background:#111a27;padding:12px;border-radius:8px;border:1px solid #1e293b}
-input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff}</style></head>
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{background:#111a27;padding:12px;border-radius:8px;border:1px solid #1e293b;min-width:0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:8px 0;font-size:13px;line-height:1.45}
+input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff;cursor:pointer}</style></head>
 <body><h2>ΔP-42 V2 Szuverén Kognitív Mag</h2>
-<div class="grid"><div class="card"><img src="/api/cam.jpg" id="cam" style="width:100%;border-radius:6px;margin-bottom:8px"><pre id="tele">Betöltés...</pre></div>
-<div class="card"><input id="msg" placeholder="Üzenet P42-nek..." style="width:72%"><button onclick="send()">Küldés</button><pre id="thought"></pre></div></div>
+<div class="grid"><div class="card"><img src="/api/cam.jpg" id="cam" style="width:100%;max-height:320px;object-fit:contain;border-radius:6px;margin-bottom:8px;background:#000"><pre id="tele">Betöltés...</pre></div>
+<div class="card"><div><input id="msg" placeholder="Üzenet P42-nek..." style="width:72%"><button onclick="send()">Küldés</button></div>
+<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="taste(1,0,0,0,0)">Édes</button><button onclick="taste(0,1,0,0,0)">Sós</button><button onclick="taste(0,0,1,0,0)">Savanyú</button><button onclick="taste(0,0,0,1,0)">Keserű</button><button onclick="taste(0,0,0,0,1)">Umami</button></div>
+<h4>P42 Gondolata:</h4><pre id="thought"></pre>
+<h4>Wikipédia / Felfedezés:</h4><pre id="epi"></pre>
+<h4>P42 FEJLESZTÉS Kérései:</h4><pre id="reqs"></pre></div></div>
 <script>
 async function poll(){try{const r=await fetch('/api/state');const d=await r.json();
 document.getElementById('tele').innerText=JSON.stringify({tick:d.tick,theta:d.theta_deg,delta_p:d.delta_p,goal:d.active_goal,beta:d.beta_synesthesia,T:d.language_temperature,cortex:d.cortex_status,bus:d.bus_packets,vis:d.visual_percept},null,2);
 document.getElementById('thought').innerText=d.latest_thought||'';
+document.getElementById('epi').innerText=(d.epistemic_query?d.epistemic_query+' — ':'')+(d.epistemic_summary||'');
+document.getElementById('reqs').innerText=(d.dev_requests||[]).join('\\n')||'nincs';
 document.getElementById('cam').src='/api/cam.jpg?t='+Date.now();}catch(e){}}
 async function send(){const t=document.getElementById('msg').value;if(!t)return;
 await fetch('/api/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
 document.getElementById('msg').value='';}
+async function taste(sweet,salty,sour,bitter,umami){
+await fetch('/api/taste',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sweet,salty,sour,bitter,umami})});}
 setInterval(poll,400);poll();
 </script></body></html>"""
 

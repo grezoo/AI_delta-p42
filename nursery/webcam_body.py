@@ -103,7 +103,20 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
 
     ear = AudioEar()
     ear.start()
-    cap = cv2.VideoCapture(camera_index)
+    cap = None
+    for idx in (camera_index, 0, 1, 2):
+        for api in (cv2.CAP_DSHOW, cv2.CAP_ANY):
+            c = cv2.VideoCapture(idx, api)
+            if c.isOpened():
+                ok, test_fr = c.read()
+                if ok and test_fr is not None and float(np.mean(test_fr)) > 1.0:
+                    cap = c
+                    break
+            c.release()
+        if cap is not None:
+            break
+    if cap is None:
+        cap = cv2.VideoCapture(camera_index)
     prev_gray: Optional[np.ndarray] = None
     t0 = time.perf_counter()
     try:
