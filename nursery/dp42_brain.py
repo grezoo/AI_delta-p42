@@ -415,7 +415,7 @@ class SovereignBrain:
                 if len(self._episodic_texts) > 200:
                     self._episodic_texts = self._episodic_texts[-200:]
                     self._episodic_vecs = self._episodic_vecs[-200:]
-            links = [a["concept"] for a in self.concept_graph.query_associations(summary, top_k=3).get("associations", [])]
+            links = [] if query.strip().startswith(("http://", "https://")) else [a["concept"] for a in self.concept_graph.query_associations(summary, top_k=3).get("associations", [])]
             if links:
                 summary = f"{summary[:480]} | Összefüggés: {', '.join(links)}"
                 with self._lock:

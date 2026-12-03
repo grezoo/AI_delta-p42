@@ -112,6 +112,16 @@ class EpistemicWebForager:
         if not clean_u.startswith(("http://", "https://")):
             return []
         low = clean_u.lower()
+        m_wiki = re.search(r"https?://([a-z]{2})\.wikipedia\.org/wiki/([^?#\s]+)", clean_u)
+        if m_wiki:
+            try:
+                w_lang, w_title = m_wiki.group(1), m_wiki.group(2)
+                w_data = self._get_json(f"https://{w_lang}.wikipedia.org/api/rest_v1/page/summary/{w_title}")
+                ext = (w_data.get("extract") or "").strip()
+                if ext:
+                    return [{"title": w_data.get("title", w_title), "snippet": ext[:650], "source": f"Wikipedia-{w_lang.upper()}-URL"}]
+            except Exception:
+                pass
         if "youtube.com/" in low or "youtu.be/" in low:
             try:
                 oe = self._get_json(f"https://www.youtube.com/oembed?url={urllib.parse.quote(clean_u)}&format=json")
