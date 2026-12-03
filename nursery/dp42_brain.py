@@ -370,6 +370,11 @@ class SovereignBrain:
                         self._latest_epistemic_summary = s[:280]
                         self._epistemic_reward_pulse = 0.7
                         self._episodic_timeline.append((time.perf_counter(), f"Felfedezés: {top['title'][:80]}"))
+                        self._episodic_texts.append(f"Olvasmány: {s[:160]}")
+                        self._episodic_vecs.append(k_vec.copy())
+                        if len(self._episodic_texts) > 200:
+                            self._episodic_texts = self._episodic_texts[-200:]
+                            self._episodic_vecs = self._episodic_vecs[-200:]
                     self._publish_packet("ForagingCortex", "PFC", s[:240], vec_48d=k_vec)
             else:
                 self._run_epistemic_search(str(query), force=bool(force))
@@ -399,6 +404,11 @@ class SovereignBrain:
             with self._lock:
                 self.concept_graph.observe(summary, valence=0.35)
                 self._epistemic_reward_pulse = 1.0
+                self._episodic_texts.append(f"Olvasmány: {summary[:160]}")
+                self._episodic_vecs.append(k_vec.copy())
+                if len(self._episodic_texts) > 200:
+                    self._episodic_texts = self._episodic_texts[-200:]
+                    self._episodic_vecs = self._episodic_vecs[-200:]
             links = [a["concept"] for a in self.concept_graph.query_associations(summary, top_k=3).get("associations", [])]
             if links:
                 summary = f"{summary[:180]} | Összefüggés: {', '.join(links)}"
