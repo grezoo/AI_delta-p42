@@ -487,7 +487,7 @@ class SovereignBrain:
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Témaváltó gombok, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
+                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Témaváltó gombok, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X + arXiv kereső]\n"
                     f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":

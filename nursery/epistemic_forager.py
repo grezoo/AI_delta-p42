@@ -85,6 +85,46 @@ class EpistemicWebForager:
         except Exception:
             return []
 
+    def _query_youtube(self, q_enc: str) -> List[Dict[str, str]]:
+        """Reads public YouTube search results (titles + channels) without API keys."""
+        try:
+            url = f"https://www.youtube.com/results?search_query={q_enc}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "hu-HU,hu;q=0.9,en;q=0.8"})
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            titles = re.findall(r'"title":\{"runs":\[\{"text":"([^"]{6,110})"\}', html)
+            out: List[Dict[str, str]] = []
+            seen = set()
+            for t in titles:
+                if t not in seen and not t.startswith("YouTube"):
+                    seen.add(t)
+                    out.append({"title": t, "snippet": f"YouTube videó: {t}", "source": "YouTube"})
+                if len(out) >= 2:
+                    break
+            return out
+        except Exception:
+            return []
+
+    def _query_twitter(self, clean_q: str) -> List[Dict[str, str]]:
+        """Reads public Twitter/X posts via syndication/DuckDuckGo HTML without paid X API."""
+        try:
+            q_enc = urllib.parse.quote(f"site:x.com {clean_q}")
+            url = f"https://html.duckduckgo.com/html/?q={q_enc}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', html, re.DOTALL)
+            titles = re.findall(r'class="result__a"[^>]*>(.*?)</a>', html, re.DOTALL)
+            out: List[Dict[str, str]] = []
+            for t, s in zip(titles[:2], snippets[:2]):
+                t_clean = re.sub(r"<[^>]+>", "", t).strip()
+                s_clean = re.sub(r"<[^>]+>", "", s).strip()
+                if s_clean:
+                    out.append({"title": t_clean[:90] or "X/Twitter", "snippet": s_clean[:240], "source": "Twitter/X"})
+            return out
+        except Exception:
+            return []
+
     def search_web_direct(self, query: str) -> List[Dict[str, str]]:
         clean_q = query.strip()[:120]
         if not clean_q:
@@ -97,12 +137,14 @@ class EpistemicWebForager:
 
         q_enc = urllib.parse.quote(clean_q)
         results: List[Dict[str, str]] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
             f_hu = pool.submit(self._query_wiki, "hu", q_enc)
             f_en = pool.submit(self._query_wiki, "en", q_enc)
             f_ddg = pool.submit(self._query_ddg, q_enc)
             f_ax = pool.submit(self._query_arxiv, q_enc)
-            for fut in (f_hu, f_ddg, f_ax, f_en):
+            f_yt = pool.submit(self._query_youtube, q_enc)
+            f_tw = pool.submit(self._query_twitter, clean_q)
+            for fut in (f_hu, f_ddg, f_yt, f_tw, f_ax, f_en):
                 try:
                     results.extend(fut.result(timeout=self.timeout_s + 0.5))
                 except Exception:
@@ -110,8 +152,8 @@ class EpistemicWebForager:
 
         if results:
             with self._lock:
-                self._cache[clean_q.lower()] = (now, results[:5])
-        return results[:5]
+                self._cache[clean_q.lower()] = (now, results[:6])
+        return results[:6]
 
     def browse_trending_when_bored(self) -> List[Dict[str, str]]:
         self._bored_cycle += 1
