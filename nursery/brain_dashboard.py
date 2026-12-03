@@ -28,10 +28,11 @@ setInterval(poll,400);poll();
 
 
 class BrainDashboardServer:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None) -> None:
+    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None, on_taste: Optional[Callable[[list], None]] = None) -> None:
         self.host = host
         self.port = int(port)
         self.on_say = on_say
+        self.on_taste = on_taste
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
@@ -81,6 +82,16 @@ class BrainDashboardServer:
                     txt = str(data.get("text", "")).strip()
                     if txt and parent.on_say:
                         parent.on_say(txt)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                elif self.path == "/api/taste":
+                    n = int(self.headers.get("Content-Length", "0"))
+                    data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                    vec = [float(data.get(k, 0.0)) for k in ("sweet", "salty", "sour", "bitter", "umami")]
+                    if parent.on_taste:
+                        parent.on_taste(vec)
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()

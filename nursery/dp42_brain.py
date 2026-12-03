@@ -64,6 +64,7 @@ class SensoryFrame:
     image_rgb: Optional[np.ndarray] = None
     text_input: Optional[str] = None
     tactile_pressures: List[float] = field(default_factory=lambda: [0.0] * 5)
+    taste_profile: List[float] = field(default_factory=lambda: [0.0] * 5)  # sweet, salty, sour, bitter, umami
     slip_velocity: float = 0.0
     thermal_c: float = 25.0
     audio_rms: float = 0.0
@@ -634,6 +635,11 @@ class SovereignBrain:
             forg_vec = self._foraging_vec_48d.copy()
 
         raw_48d = body_vec + 0.35 * vis_vec + 0.25 * forg_vec + 0.4 * thought_contrib
+        taste_arr = np.asarray(frame.taste_profile[:5], dtype=np.float32) if frame.taste_profile else np.zeros(5, dtype=np.float32)
+        taste_valence = float(0.35 * taste_arr[0] + 0.25 * taste_arr[4] - 0.45 * taste_arr[3] - 0.15 * taste_arr[2])
+        if float(np.sum(np.abs(taste_arr))) > 0.01:
+            raw_48d[:5] += taste_arr * 0.6
+            self._publish_packet("GustatoryCortex", "Thalamus", f"Ízérzet: {np.round(taste_arr, 2).tolist()}", vec_48d=np.pad(taste_arr, (0, 43)))
         if frame.text_input:
             t_vec = embed_48d(frame.text_input)
             self._publish_packet("AuditoryCortex", "Thalamus", frame.text_input[:200], vec_48d=t_vec)
@@ -649,7 +655,7 @@ class SovereignBrain:
             thermal_c=frame.thermal_c,
             audio_rms=frame.audio_rms,
             semantic_concept=combined_48d,
-            reward_valence=frame.reward_valence,
+            reward_valence=float(max(-1.0, min(1.0, frame.reward_valence + taste_valence))),
             explore_eps=min(0.45, self.explore_eps * self._explore_gain),
         )
         pred_error = float(core_out["sensory_pred_error"])

@@ -96,7 +96,8 @@ def encode_visual_48d(bgr: np.ndarray, prev_gray: Optional[np.ndarray]) -> tuple
 def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Optional[float] = None) -> None:
     brain = SovereignBrain(enable_cortex=True, enable_vlm=not no_vlm)
     say_q: "queue.Queue[str]" = queue.Queue(maxsize=16)
-    dash = BrainDashboardServer(on_say=lambda txt: say_q.put_nowait(txt))
+    taste_q: "queue.Queue[list]" = queue.Queue(maxsize=8)
+    dash = BrainDashboardServer(on_say=lambda txt: say_q.put_nowait(txt), on_taste=lambda vec: taste_q.put_nowait(vec))
     port = dash.start()
     print(f"ΔP-42 Live Dashboard: http://127.0.0.1:{port}")
 
@@ -123,7 +124,12 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     txt_in = ear.text_queue.get_nowait()
                 except queue.Empty:
                     pass
-            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, audio_rms=ear.current_rms * 3000.0))
+            taste_in = [0.0] * 5
+            try:
+                taste_in = taste_q.get_nowait()
+            except queue.Empty:
+                pass
+            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, taste_profile=taste_in, audio_rms=ear.current_rms * 3000.0))
             _, jpg_buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
             dash.update_state(
                 {
