@@ -384,9 +384,15 @@ class SovereignBrain:
             self._latest_epistemic_summary = summary[:280]
             self._thought_cloud_vec = 0.5 * self._thought_cloud_vec + 0.5 * k_vec
             self._thought_cloud_strength = 1.0
-            if results:
+        if results:
+            with self._lock:
                 self.concept_graph.observe(summary, valence=0.35)
                 self._epistemic_reward_pulse = 1.0
+            links = [a["concept"] for a in self.concept_graph.query_associations(summary, top_k=3).get("associations", [])]
+            if links:
+                summary = f"{summary[:180]} | Összefüggés: {', '.join(links)}"
+                with self._lock:
+                    self._latest_epistemic_summary = summary[:280]
         self._publish_packet("ForagingCortex", "PFC", summary[:240], vec_48d=k_vec)
 
     def _dispatch_cortex_wake(self, reason: str, text_input: Optional[str], pred_error: float, theta_deg: float, delta_p: float, thalamus_delta: float, g_agc: float, selected_action: str) -> None:

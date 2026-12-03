@@ -21,6 +21,7 @@ class EpistemicWebForager:
         self._seen_titles: Deque[str] = deque(maxlen=40)
         self._cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
         self._lock = threading.RLock()
+        self._bored_cycle: int = 0
 
     def _get_json(self, url: str) -> Dict:
         req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Educational Research)"})
@@ -113,6 +114,13 @@ class EpistemicWebForager:
         return results[:5]
 
     def browse_trending_when_bored(self) -> List[Dict[str, str]]:
+        self._bored_cycle += 1
+        if self._bored_cycle % 2 == 0:
+            ax = self._query_arxiv("cat:cs.AI+OR+cat:quant-ph")
+            for item in ax:
+                if item["title"] not in self._seen_titles:
+                    self._seen_titles.append(item["title"])
+                    return [item]
         try:
             data = self._get_json("https://hu.wikipedia.org/api/rest_v1/page/random/summary")
             title = data.get("title", "")
