@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import queue
+import threading
 import time
 from typing import Optional
 
@@ -12,6 +13,74 @@ import numpy as np
 
 from nursery.brain_dashboard import BrainDashboardServer
 from nursery.dp42_brain import SensoryFrame, SovereignBrain
+
+
+class AudioEar:
+    """Non-blocking Hungarian Microphone Ear (sounddevice + faster-whisper tiny)."""
+
+    def __init__(self, sample_rate: int = 16000, vad_threshold: float = 0.014) -> None:
+        self.sample_rate = int(sample_rate)
+        self.vad_threshold = float(vad_threshold)
+        self.text_queue: "queue.Queue[str]" = queue.Queue(maxsize=16)
+        self.current_rms: float = 0.0
+        self._running = False
+        self._stream = None
+        self._whisper = None
+
+    def start(self) -> None:
+        try:
+            import sounddevice as sd  # type: ignore
+            from faster_whisper import WhisperModel  # type: ignore
+
+            self._whisper = WhisperModel("tiny", device="cpu", compute_type="int8")
+            self._running = True
+            buf: list[np.ndarray] = []
+            last_voice = 0.0
+            lock = threading.Lock()
+
+            def cb(indata, frames, time_info, status):
+                nonlocal last_voice
+                mono = indata[:, 0].copy()
+                rms = float(np.sqrt(np.mean(mono * mono)))
+                self.current_rms = rms
+                if rms >= self.vad_threshold:
+                    with lock:
+                        buf.append(mono)
+                        last_voice = time.perf_counter()
+
+            def worker():
+                nonlocal buf
+                while self._running:
+                    time.sleep(0.25)
+                    with lock:
+                        if not buf or (time.perf_counter() - last_voice) < 0.85:
+                            continue
+                        audio = np.concatenate(buf)
+                        buf = []
+                    if len(audio) < int(self.sample_rate * 0.4):
+                        continue
+                    segs, _ = self._whisper.transcribe(audio, language="hu", beam_size=1)
+                    txt = " ".join(s.text.strip() for s in segs if getattr(s, "no_speech_prob", 0.0) < 0.6).strip()
+                    if txt:
+                        try:
+                            self.text_queue.put_nowait(txt)
+                        except queue.Full:
+                            pass
+
+            self._stream = sd.InputStream(samplerate=self.sample_rate, channels=1, dtype="float32", callback=cb)
+            self._stream.start()
+            threading.Thread(target=worker, daemon=True, name="ΔP42-AudioEar").start()
+        except Exception:
+            self._running = False
+
+    def stop(self) -> None:
+        self._running = False
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
 
 
 def encode_visual_48d(bgr: np.ndarray, prev_gray: Optional[np.ndarray]) -> tuple[np.ndarray, np.ndarray, float]:
@@ -31,6 +100,8 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
     port = dash.start()
     print(f"ΔP-42 Live Dashboard: http://127.0.0.1:{port}")
 
+    ear = AudioEar()
+    ear.start()
     cap = cv2.VideoCapture(camera_index)
     prev_gray: Optional[np.ndarray] = None
     t0 = time.perf_counter()
@@ -48,8 +119,11 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             try:
                 txt_in = say_q.get_nowait()
             except queue.Empty:
-                pass
-            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in))
+                try:
+                    txt_in = ear.text_queue.get_nowait()
+                except queue.Empty:
+                    pass
+            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, audio_rms=ear.current_rms * 3000.0))
             dash.update_state({
                 "tick": out.tick,
                 "theta_deg": out.theta_deg,
@@ -70,6 +144,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             if dt < 0.02:
                 time.sleep(0.02 - dt)
     finally:
+        ear.stop()
         dash.stop()
         cap.release()
         brain.stop()

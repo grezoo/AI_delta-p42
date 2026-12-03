@@ -26,20 +26,30 @@ class EpistemicWebForager:
         with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    def _fetch_hu_summary(self, title: str) -> str:
+        try:
+            url = f"https://hu.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title.replace(' ', '_'))}"
+            data = self._get_json(url)
+            return (data.get("extract") or "").strip()[:360]
+        except Exception:
+            return ""
+
     def _query_wiki(self, lang: str, q_enc: str) -> List[Dict[str, str]]:
         try:
             url = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={q_enc}&srlimit=3&format=json"
             data = self._get_json(url)
             hits = data.get("query", {}).get("search", [])
-            return [
-                {
-                    "title": h.get("title", ""),
-                    "snippet": re.sub(r"<[^>]+>", "", h.get("snippet", "")),
-                    "source": f"Wikipedia-{lang.upper()}",
-                }
-                for h in hits
-                if h.get("snippet")
-            ]
+            out: List[Dict[str, str]] = []
+            for idx, h in enumerate(hits):
+                title = h.get("title", "")
+                snip = re.sub(r"<[^>]+>", "", h.get("snippet", ""))
+                if lang == "hu" and idx == 0 and title:
+                    full_hu = self._fetch_hu_summary(title)
+                    if full_hu:
+                        snip = full_hu
+                if snip:
+                    out.append({"title": title, "snippet": snip, "source": f"Wikipedia-{lang.upper()}"})
+            return out
         except Exception:
             return []
 
