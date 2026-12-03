@@ -469,7 +469,10 @@ class SovereignBrain:
                     "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
-                ctx_head = f"[Látás: {vis[:100]}] [Olvasmány: {forg[:100]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:160]}] [Előzmény: {hist[:180]}]"
+                ctx_head = (
+                    f"[Aktív képességeid: Látás, Hallás, Magyar beszéd, Ízlés, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet-kereső]\n"
+                    f"[Látás: {vis[:100]}] [Olvasmány: {forg[:100]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:140]}] [Előzmény: {hist[:160]}]"
+                )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
                 else:
