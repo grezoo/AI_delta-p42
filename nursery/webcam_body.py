@@ -221,7 +221,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
     if cap is None:
         cap = cv2.VideoCapture(camera_index)
     prev_gray: Optional[np.ndarray] = None
-    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml") if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data") else None
     last_faces: list = []
     t0 = time.perf_counter()
     try:
@@ -233,9 +233,16 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             if not ret:
                 bgr = np.zeros((240, 320, 3), dtype=np.uint8)
             vis_48d, prev_gray, motion = encode_visual_48d(bgr, prev_gray)
-            if len(last_faces) == 0 or int((t_tick - t0) * 50) % 5 == 0:
-                small_g = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (320, 240))
-                last_faces = face_cascade.detectMultiScale(small_g, scaleFactor=1.15, minNeighbors=4, minSize=(24, 24))
+            if int((t_tick - t0) * 50) % 5 == 0:
+                if face_cascade is not None:
+                    small_g = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (320, 240))
+                    last_faces = list(face_cascade.detectMultiScale(small_g, scaleFactor=1.15, minNeighbors=4, minSize=(24, 24)))
+                else:
+                    # Fallback YCrCb skin-region detector when CascadeClassifier is absent
+                    ycrcb = cv2.cvtColor(cv2.resize(bgr, (320, 240)), cv2.COLOR_BGR2YCrCb)
+                    mask = cv2.inRange(ycrcb, np.array([40, 133, 77], dtype=np.uint8), np.array([240, 173, 127], dtype=np.uint8))
+                    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    last_faces = [cv2.boundingRect(c) for c in cnts if cv2.contourArea(c) > 900][:3]
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             txt_in = None
             try:
