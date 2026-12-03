@@ -172,6 +172,7 @@ class SovereignBrain:
         self._explore_gain: float = 1.0
         self._faces_count: int = 0
         self._active_topic: str = ""
+        self._last_face_saved_at: float = 0.0
 
         # Internal state
         self._last_maslow_v = np.array([0.22, 0.15, 0.35, 0.30, 0.42], dtype=np.float32)
@@ -489,7 +490,7 @@ class SovereignBrain:
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                    f"[Aktív képességeid: Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
                     f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
@@ -648,6 +649,15 @@ class SovereignBrain:
 
         with self._lock:
             self._faces_count = int(frame.faces_count)
+            if self._faces_count > 0 and self._visual_percept and (t_now - self._last_face_saved_at) >= 12.0:
+                self._last_face_saved_at = t_now
+                face_mem = f"Arc-emlék ({self._faces_count} arc): {self._visual_percept[:120]}"
+                self.concept_graph.observe(face_mem, valence=0.25)
+                self._episodic_texts.append(face_mem)
+                self._episodic_vecs.append(embed_48d(face_mem))
+                if len(self._episodic_texts) > 200:
+                    self._episodic_texts = self._episodic_texts[-200:]
+                    self._episodic_vecs = self._episodic_vecs[-200:]
             if frame.image_rgb is not None and (not self._frame_buffer or (t_now - self._frame_buffer[-1][0]) >= 0.35):
                 self._frame_buffer.append((t_now, frame.image_rgb.copy()))
             if frame.text_input:
