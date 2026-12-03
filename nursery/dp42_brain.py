@@ -677,6 +677,18 @@ class SovereignBrain:
         else:
             self._high_dissonance_ticks = max(0, self._high_dissonance_ticks - 1)
 
+        # Experiential non-reading multimodal learning (P42 FEJLESZTÉS request):
+        # Bind visual + auditory + gustatory + surprise patterns directly into ConceptGraph & episodes
+        if (thalamus_out.delta >= 0.16 or frame.audio_rms >= 25.0 or abs(taste_valence) > 0.05) and (self._tick % 25 == 0):
+            exp_summary = f"Tapasztalat: {self._visual_percept[:70] or 'mozgás'} | delta={thalamus_out.delta:.2f}"
+            self.concept_graph.observe(exp_summary, valence=float(max(-0.5, min(0.8, taste_valence + 0.15))))
+            with self._lock:
+                self._episodic_texts.append(exp_summary)
+                self._episodic_vecs.append(embed_48d(exp_summary))
+                if len(self._episodic_texts) > 200:
+                    self._episodic_texts = self._episodic_texts[-200:]
+                    self._episodic_vecs = self._episodic_vecs[-200:]
+
         temp_t = self.pfc.compute_language_temperature(maslow_snap)
         if self._tick % 15 == 0:
             # Time-windowed CDC fusion (Copilot fix #5) + PFC Gain Scheduling (Copilot fix #1)
