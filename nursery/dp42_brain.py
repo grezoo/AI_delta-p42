@@ -162,6 +162,7 @@ class SovereignBrain:
         self._auditory_percept: str = ""
         self._foraging_summary: str = ""
         self._foraging_vec_48d = np.zeros(48, dtype=np.float32)
+        self._foraging_fresh: bool = False
         self._active_goal: str = "OBSERVE_WORLD"
         self._beta_synesthesia: float = 0.15
         self._language_temperature: float = 0.45
@@ -225,6 +226,7 @@ class SovereignBrain:
                 self._auditory_percept = summary
             elif source == "ForagingCortex":
                 self._foraging_summary = summary
+                self._foraging_fresh = True
                 if vec_48d is not None:
                     self._foraging_vec_48d = vec_48d.copy()
 
@@ -756,6 +758,10 @@ class SovereignBrain:
             curiosity_triggered = True
         elif thalamus_out.emit_ping or (pred_error >= self.surprise_threshold and self._tick > 2):
             self._dispatch_cortex_wake("thalamus_ping", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
+            curiosity_triggered = True
+        elif self._foraging_fresh and self._cortex_queue.empty():
+            self._foraging_fresh = False
+            self._dispatch_cortex_wake("foraging_discovery", self._foraging_summary[:180], pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif gate_rising_edge and dom_idx in (2, 3, 4) and float(maslow_snap[dom_idx]) >= self.curiosity_vacuum_threshold:
             self._dispatch_cortex_wake(f"maslow_drive_{NEED_NAMES[dom_idx]}", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
