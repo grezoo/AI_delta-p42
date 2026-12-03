@@ -388,7 +388,9 @@ class SovereignBrain:
         if not force and (now - self._last_epistemic_time) < 6.0:
             return
         self._last_epistemic_time = now
-        if any(k in query.lower() for k in ("twitter", "tweet", "scandallusia", "@")):
+        if query.strip().startswith(("http://", "https://")):
+            results = self.epistemic_forager.read_url(query.strip())
+        elif any(k in query.lower() for k in ("twitter", "tweet", "scandallusia", "@")):
             results = self.epistemic_forager._query_twitter(query) or self.epistemic_forager.search_web_direct(query)
         elif any(k in query.lower() for k in ("történ", "esemény", "múlt", "évszám")):
             results = self.epistemic_forager.query_historical_events(topic=query)
@@ -476,8 +478,16 @@ class SovereignBrain:
 
                 if reason == "text_input" and text_in and self.enable_epistemic_foraging:
                     low_in = text_in.lower()
+                    m_url = re.search(r"(https?://[^\s<>\"']+)", text_in)
                     m_tw = re.search(r"@([a-zA-Z0-9_]{2,30})", text_in)
-                    if m_tw or any(k in low_in for k in ("twitter", "tweet", "scandallusia", "profil")):
+                    if m_url:
+                        target_url = m_url.group(1).rstrip(".,);]")
+                        self._run_epistemic_search(target_url, force=True)
+                        with self._lock:
+                            ep = self._latest_epistemic_summary
+                        if ep:
+                            text_in = f"Elolvastad a küldött linket ({target_url}): {ep[:580]}. Foglald össze magyarul, miről szól és válaszolj a felhasználónak: {text_in[:160]}"
+                    elif m_tw or any(k in low_in for k in ("twitter", "tweet", "scandallusia", "profil")):
                         q_topic = f"@{m_tw.group(1)}" if m_tw else f"@{self.epistemic_forager.mentor_twitter}"
                         self._run_epistemic_search(q_topic, force=True)
                         with self._lock:

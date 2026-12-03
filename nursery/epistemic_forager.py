@@ -106,6 +106,47 @@ class EpistemicWebForager:
         except Exception:
             return []
 
+    def read_url(self, url: str) -> List[Dict[str, str]]:
+        """Reads any pasted URL (YouTube, X/Twitter, news, blog, arXiv) via oEmbed / r.jina.ai / HTML."""
+        clean_u = url.strip().rstrip(".,);]")
+        if not clean_u.startswith(("http://", "https://")):
+            return []
+        low = clean_u.lower()
+        if "youtube.com/" in low or "youtu.be/" in low:
+            try:
+                oe = self._get_json(f"https://www.youtube.com/oembed?url={urllib.parse.quote(clean_u)}&format=json")
+                title = oe.get("title", "")
+                author = oe.get("author_name", "")
+                if title:
+                    return [{"title": title, "snippet": f"YouTube videó ({author}): {title}", "source": "YouTube-URL"}]
+            except Exception:
+                pass
+        try:
+            jina_url = f"https://r.jina.ai/{clean_u}"
+            req = urllib.request.Request(jina_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=self.timeout_s + 3.0) as resp:
+                txt = resp.read().decode("utf-8", errors="ignore")
+            clean = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", txt)
+            clean = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", clean)
+            clean = re.sub(r"\s+", " ", clean).strip()
+            if clean:
+                return [{"title": clean_u[:80], "snippet": clean[:650], "source": "Web-URL"}]
+        except Exception:
+            pass
+        try:
+            req = urllib.request.Request(clean_u, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            m_t = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
+            title = re.sub(r"\s+", " ", m_t.group(1)).strip() if m_t else clean_u[:80]
+            paras = [re.sub(r"<[^>]+>", "", p).strip() for p in re.findall(r"<p[^>]*>(.*?)</p>", html, re.DOTALL)]
+            body = " ".join(p for p in paras if len(p) > 30)[:600]
+            if title or body:
+                return [{"title": title[:100], "snippet": body or title, "source": "HTML-URL"}]
+        except Exception:
+            pass
+        return []
+
     def read_twitter_profile(self, handle: str = "scandallusia") -> List[Dict[str, str]]:
         """Reads public X/Twitter profile & actual posts via r.jina.ai without paid X API."""
         h = handle.lstrip("@").strip() or self.mentor_twitter
