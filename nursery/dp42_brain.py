@@ -362,7 +362,11 @@ class SovereignBrain:
         if not force and (now - self._last_epistemic_time) < 6.0:
             return
         self._last_epistemic_time = now
-        results = self.epistemic_forager.search_web_direct(query)
+        results = (
+            self.epistemic_forager.query_historical_events(topic=query)
+            if any(k in query.lower() for k in ("történ", "esemény", "múlt", "évszám"))
+            else self.epistemic_forager.search_web_direct(query)
+        )
         summary = " | ".join(f"{r.get('title','')}: {r.get('snippet','')}" for r in results[:2] if r.get("snippet"))
         if not summary:
             summary = f"Nincs találat erre: {query[:80]}"

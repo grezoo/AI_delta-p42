@@ -93,3 +93,26 @@ class EpistemicWebForager:
         except Exception:
             pass
         return []
+
+    def query_historical_events(self, month: int | None = None, day: int | None = None, topic: str = "") -> List[Dict[str, str]]:
+        """P42 self-evolution module: Historical Events knowledge lookup (Zero SQL)."""
+        if topic.strip():
+            return self.search_web_direct(f"{topic.strip()} történelem esemény")
+        now_lt = time.localtime()
+        m = month or now_lt.tm_mon
+        d = day or now_lt.tm_mday
+        try:
+            url = f"https://api.wikimedia.org/feed/v1/wikipedia/hu/onthisday/events/{m:02d}/{d:02d}"
+            data = self._get_json(url)
+            events = data.get("events", [])[:3]
+            return [
+                {
+                    "title": f"{ev.get('year', '')}: {(ev.get('text', '') or '')[:60]}",
+                    "snippet": (ev.get("text", "") or "")[:240],
+                    "source": "Wiki-OnThisDay-HU",
+                }
+                for ev in events
+                if ev.get("text")
+            ]
+        except Exception:
+            return self.search_web_direct("világtörténelem fontos események")
