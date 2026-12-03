@@ -11,6 +11,7 @@ import time
 from typing import Deque, Dict, List, Tuple
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 
 class EpistemicWebForager:
@@ -65,6 +66,24 @@ class EpistemicWebForager:
             pass
         return []
 
+    def _query_arxiv(self, q_enc: str) -> List[Dict[str, str]]:
+        try:
+            url = f"http://export.arxiv.org/api/query?search_query=all:{q_enc}&max_results=2"
+            req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Scientific Research)"})
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                xml_txt = resp.read().decode("utf-8", errors="ignore")
+            root = ET.fromstring(xml_txt)
+            ns = {"atom": "http://www.w3.org/2005/Atom"}
+            out: List[Dict[str, str]] = []
+            for entry in root.findall("atom:entry", ns)[:2]:
+                title = (entry.findtext("atom:title", "", ns) or "").strip().replace("\n", " ")
+                summary = (entry.findtext("atom:summary", "", ns) or "").strip().replace("\n", " ")
+                if title and summary:
+                    out.append({"title": title[:100], "snippet": summary[:260], "source": "arXiv-Science"})
+            return out
+        except Exception:
+            return []
+
     def search_web_direct(self, query: str) -> List[Dict[str, str]]:
         clean_q = query.strip()[:120]
         if not clean_q:
@@ -77,11 +96,12 @@ class EpistemicWebForager:
 
         q_enc = urllib.parse.quote(clean_q)
         results: List[Dict[str, str]] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
             f_hu = pool.submit(self._query_wiki, "hu", q_enc)
             f_en = pool.submit(self._query_wiki, "en", q_enc)
             f_ddg = pool.submit(self._query_ddg, q_enc)
-            for fut in (f_hu, f_ddg, f_en):
+            f_ax = pool.submit(self._query_arxiv, q_enc)
+            for fut in (f_hu, f_ddg, f_ax, f_en):
                 try:
                     results.extend(fut.result(timeout=self.timeout_s + 0.5))
                 except Exception:
