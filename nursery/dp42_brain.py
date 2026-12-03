@@ -42,6 +42,7 @@ from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
+from nursery.hu_nlp import analyze_hungarian_text
 from nursery.vocab_learner import VocabLearner
 
 logger = logging.getLogger("dp42.brain")
@@ -477,6 +478,7 @@ class SovereignBrain:
                 recalled = self.recall_episodes(text_in or forg or vis, top_k=2)
                 recall_str = " | ".join(recalled) or "nincs"
                 emo_label, emo_val = analyze_partner_emotion(text_in)
+                hu_nlp = analyze_hungarian_text(text_in)
                 if text_in:
                     self.vocab_learner.learn_from_text(text_in, source="dialogue")
                 learned_str = ", ".join(self.vocab_learner.get_recent_learned(4)) or "nincs"
@@ -490,8 +492,8 @@ class SovereignBrain:
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
-                    f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
+                    f"[Aktív képességeid: Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                    f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Szövegelemzés: szándék={hu_nlp['intent']}, tövek={','.join(hu_nlp['stems'][:4]) or 'nincs'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
