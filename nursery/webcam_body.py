@@ -23,6 +23,7 @@ class AudioEar:
         self.vad_threshold = float(vad_threshold)
         self.text_queue: "queue.Queue[str]" = queue.Queue(maxsize=16)
         self.current_rms: float = 0.0
+        self.muted: bool = False
         self._running = False
         self._stream = None
         self._whisper = None
@@ -40,6 +41,8 @@ class AudioEar:
 
             def cb(indata, frames, time_info, status):
                 nonlocal last_voice
+                if self.muted:
+                    return
                 mono = indata[:, 0].copy()
                 rms = float(np.sqrt(np.mean(mono * mono)))
                 self.current_rms = rms
@@ -83,6 +86,77 @@ class AudioEar:
                 pass
 
 
+class AudioMouth:
+    """Non-blocking Hungarian Neural TTS Mouth (edge-tts hu-HU-TamasNeural + pyttsx3 fallback)."""
+
+    def __init__(self, ear: Optional[AudioEar] = None) -> None:
+        self.ear = ear
+        self._q: "queue.Queue[str]" = queue.Queue(maxsize=4)
+        self._running = True
+        threading.Thread(target=self._loop, daemon=True, name="ΔP42-AudioMouth").start()
+
+    def speak(self, text: str) -> None:
+        clean = text.split("KERESÉS:")[0].split("FEJLESZTÉS:")[0].strip()
+        if not clean:
+            return
+        while self._q.qsize() >= 2:
+            try:
+                self._q.get_nowait()
+            except queue.Empty:
+                break
+        try:
+            self._q.put_nowait(clean[:260])
+        except queue.Full:
+            pass
+
+    def _loop(self) -> None:
+        import asyncio
+        import io
+        while self._running:
+            try:
+                txt = self._q.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            if self.ear is not None:
+                self.ear.muted = True
+            try:
+                import av  # type: ignore
+                import edge_tts  # type: ignore
+                import sounddevice as sd  # type: ignore
+
+                async def _synth() -> bytes:
+                    comm = edge_tts.Communicate(txt, "hu-HU-TamasNeural")
+                    chunks = []
+                    async for msg in comm.stream():
+                        if msg["type"] == "audio":
+                            chunks.append(msg["data"])
+                    return b"".join(chunks)
+
+                mp3 = asyncio.run(_synth())
+                if mp3:
+                    container = av.open(io.BytesIO(mp3), format="mp3")
+                    frames = [f.to_ndarray().T for f in container.decode(audio=0)]
+                    sr = container.streams.audio[0].rate
+                    pcm = np.concatenate(frames, axis=0).astype(np.float32)
+                    sd.play(pcm, samplerate=sr, blocking=True)
+                    continue
+            except Exception:
+                pass
+            try:
+                import pyttsx3  # type: ignore
+                eng = pyttsx3.init()
+                eng.say(txt)
+                eng.runAndWait()
+            except Exception:
+                pass
+            finally:
+                if self.ear is not None:
+                    self.ear.muted = False
+
+    def stop(self) -> None:
+        self._running = False
+
+
 def encode_visual_48d(bgr: np.ndarray, prev_gray: Optional[np.ndarray]) -> tuple[np.ndarray, np.ndarray, float]:
     gray = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (64, 48))
     gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
@@ -103,6 +177,8 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
 
     ear = AudioEar()
     ear.start()
+    mouth = AudioMouth(ear=ear)
+    last_spoken = ""
     cap = None
     for idx in (camera_index, 0, 1, 2):
         for api in (cv2.CAP_DSHOW, cv2.CAP_ANY):
@@ -143,6 +219,9 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             except queue.Empty:
                 pass
             out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, taste_profile=taste_in, audio_rms=ear.current_rms * 3000.0))
+            if out.latest_thought and out.latest_thought != last_spoken:
+                last_spoken = out.latest_thought
+                mouth.speak(out.latest_thought)
             _, jpg_buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
             dash.update_state(
                 {
@@ -167,6 +246,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             if dt < 0.02:
                 time.sleep(0.02 - dt)
     finally:
+        mouth.stop()
         ear.stop()
         dash.stop()
         cap.release()
