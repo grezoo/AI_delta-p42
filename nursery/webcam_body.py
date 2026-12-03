@@ -221,6 +221,8 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
     if cap is None:
         cap = cv2.VideoCapture(camera_index)
     prev_gray: Optional[np.ndarray] = None
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    last_faces: list = []
     t0 = time.perf_counter()
     try:
         while True:
@@ -231,6 +233,9 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             if not ret:
                 bgr = np.zeros((240, 320, 3), dtype=np.uint8)
             vis_48d, prev_gray, motion = encode_visual_48d(bgr, prev_gray)
+            if len(last_faces) == 0 or int((t_tick - t0) * 50) % 5 == 0:
+                small_g = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (320, 240))
+                last_faces = face_cascade.detectMultiScale(small_g, scaleFactor=1.15, minNeighbors=4, minSize=(24, 24))
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             txt_in = None
             try:
@@ -245,11 +250,16 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                 taste_in = taste_q.get_nowait()
             except queue.Empty:
                 pass
-            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, taste_profile=taste_in, audio_rms=ear.current_rms * 3000.0))
+            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, taste_profile=taste_in, audio_rms=ear.current_rms * 3000.0, faces_count=len(last_faces)))
             if out.latest_thought and out.latest_thought != last_spoken:
                 last_spoken = out.latest_thought
                 mouth.speak(out.latest_thought)
-            _, jpg_buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            draw_bgr = bgr.copy()
+            if len(last_faces) > 0:
+                sx, sy = bgr.shape[1] / 320.0, bgr.shape[0] / 240.0
+                for (fx, fy, fw, fh) in last_faces:
+                    cv2.rectangle(draw_bgr, (int(fx * sx), int(fy * sy)), (int((fx + fw) * sx), int((fy + fh) * sy)), (0, 240, 255), 2)
+            _, jpg_buf = cv2.imencode(".jpg", draw_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
             dash.update_state(
                 {
                     "tick": out.tick,

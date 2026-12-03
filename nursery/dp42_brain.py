@@ -72,6 +72,7 @@ class SensoryFrame:
     reward_valence: float = 0.0
     emergency_override: bool = False
     is_sleep_requested: bool = False
+    faces_count: int = 0
     maslow_overrides: Optional[Dict[int, float]] = None
     available_actions: List[str] = field(default_factory=lambda: ["observe", "focus", "ask_question", "rest"])
 
@@ -169,6 +170,7 @@ class SovereignBrain:
         self._dissonance_energy: float = 0.0
         self._high_dissonance_ticks: int = 0
         self._explore_gain: float = 1.0
+        self._faces_count: int = 0
 
         # Internal state
         self._last_maslow_v = np.array([0.22, 0.15, 0.35, 0.30, 0.42], dtype=np.float32)
@@ -485,8 +487,8 @@ class SovereignBrain:
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Témaváltó gombok (KVANTUM-TÉMA, Neurobiológia, Történelem, AGI), Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
-                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
+                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Témaváltó gombok, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
+                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
@@ -643,6 +645,7 @@ class SovereignBrain:
             body_vec = np.pad(body_vec, (0, 48 - body_vec.shape[0]))
 
         with self._lock:
+            self._faces_count = int(frame.faces_count)
             if frame.image_rgb is not None and (not self._frame_buffer or (t_now - self._frame_buffer[-1][0]) >= 0.35):
                 self._frame_buffer.append((t_now, frame.image_rgb.copy()))
             if frame.text_input:
