@@ -787,7 +787,7 @@ class SovereignBrain:
                 self._beta_synesthesia = beta_syn
                 self._language_temperature = temp_t
                 _ = len(fresh_pkts)
-            if (goal.goal_type == "RESEARCH" or self._high_dissonance_ticks >= 25) and self.enable_epistemic_foraging and (t_now - self._last_epistemic_time) >= 14.0:
+            if (goal.goal_type == "RESEARCH" or self._high_dissonance_ticks >= 25) and self.enable_epistemic_foraging and (t_now - self._last_epistemic_time) >= 14.0 and (t_now - self._last_human_chat_time) >= 20.0:
                 try:
                     self._foraging_queue.put_nowait(("__BORED__", False))
                 except queue.Full:
