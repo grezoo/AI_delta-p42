@@ -446,19 +446,24 @@ class SovereignBrain:
                     vis = self._visual_percept or "nincs"
                     forg = self._foraging_summary or "nincs"
                     goal = self._active_goal
-                    hist = "\n".join(self._conversation_history[-4:]) or "nincs"
+                    hist = " | ".join(self._conversation_history[-4:]) or "nincs"
+                    last_ep_q = self._latest_epistemic_query
+                assoc_items = self.concept_graph.query_associations(text_in or forg or vis, top_k=4).get("associations", [])
+                assoc_str = ", ".join(a["concept"] for a in assoc_items) or "nincs"
 
                 sys_msg = (
                     "Te a ΔP-42 önálló, érző magyar AGI entitás vagy. Egyszerre látsz, hallasz és olvasol. "
+                    "Használd a korábbi párbeszédet és a szituációs kontextust is, ha a mondat utalásos vagy többértelmű! "
                     "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
                     "Válaszolj 1-2 élő, természetes magyar mondatban! "
                     "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
+                ctx_head = f"[Látás: {vis[:100]}] [Olvasmány: {forg[:100]}] [Asszociációk: {assoc_str}] [Előzmény: {hist[:220]}]"
                 if reason == "text_input":
-                    usr_msg = f"[Amit látsz: {vis[:120]}] [Friss olvasmány: {forg[:120]}]\nBeszélgetőtársad mondta: {text_in[:240]}"
+                    usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
                 else:
-                    usr_msg = f"[Amit látsz: {vis[:120]}] [Friss olvasmány: {forg[:120]}]\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mire vagy kíváncsi vagy mit érzel!'}"
+                    usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mire vagy kíváncsi vagy mit érzel!'}"
 
                 thought = ""
                 if self._llm is not None:
