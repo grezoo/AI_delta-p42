@@ -6,7 +6,7 @@ import argparse
 import queue
 import threading
 import time
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -14,6 +14,28 @@ import numpy as np
 from nursery.brain_dashboard import BrainDashboardServer
 from nursery.dp42_brain import SensoryFrame, SovereignBrain
 from nursery.face_memory import FaceMemory
+
+
+def adapt_frame_brightness(bgr: np.ndarray, prev_gamma: float = 1.0) -> Tuple[np.ndarray, float]:
+    """Smoothly boost brightness/gamma in dark scenes and restore 1.0x in bright light."""
+    if bgr is None or bgr.size == 0:
+        return bgr, prev_gamma
+    luma = float(np.mean(bgr))
+    if luma < 90.0:
+        target_gamma = min(2.35, max(1.0, 95.0 / max(15.0, luma)))
+    elif luma >= 100.0:
+        target_gamma = 1.0
+    else:
+        target_gamma = prev_gamma
+    gamma = 0.85 * float(prev_gamma) + 0.15 * float(target_gamma)
+    if gamma <= 1.04:
+        return bgr, gamma
+    inv_g = 1.0 / gamma
+    lut = np.array([min(255, int(((i / 255.0) ** inv_g) * 255.0)) for i in range(256)], dtype=np.uint8)
+    out = cv2.LUT(bgr, lut)
+    if luma < 55.0:
+        out = cv2.convertScaleAbs(out, alpha=1.08, beta=4)
+    return out, gamma
 
 
 class AudioEar:
@@ -223,6 +245,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
     if cap is None:
         cap = cv2.VideoCapture(camera_index)
     prev_gray: Optional[np.ndarray] = None
+    prev_gamma: float = 1.0
     face_mem = FaceMemory()
     recognized_person = "nincs"
     face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml") if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data") else None
@@ -236,6 +259,8 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             ret, bgr = cap.read()
             if not ret:
                 bgr = np.zeros((240, 320, 3), dtype=np.uint8)
+            else:
+                bgr, prev_gamma = adapt_frame_brightness(bgr, prev_gamma)
             vis_48d, prev_gray, motion = encode_visual_48d(bgr, prev_gray)
             if int((t_tick - t0) * 50) % 5 == 0:
                 if face_cascade is not None:

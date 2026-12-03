@@ -89,3 +89,33 @@ def test_dashboard_http_api():
         assert received == ["Szia"]
     finally:
         srv.stop()
+
+
+def test_adaptive_brightness_and_self_awareness():
+    from nursery.self_awareness import SelfAwarenessModule
+    from nursery.webcam_body import adapt_frame_brightness
+
+    dark = np.full((60, 80, 3), 25, dtype=np.uint8)
+    boosted, gamma_dark = adapt_frame_brightness(dark, prev_gamma=1.0)
+    assert gamma_dark > 1.05
+    assert float(np.mean(boosted)) > float(np.mean(dark))
+
+    bright = np.full((60, 80, 3), 180, dtype=np.uint8)
+    same, gamma_bright = adapt_frame_brightness(bright, prev_gamma=1.0)
+    assert gamma_bright <= 1.04
+    assert np.array_equal(same, bright)
+
+    sa = SelfAwarenessModule()
+    sa.observe_tick(
+        pred_error=0.05,
+        delta_p=0.3,
+        vocab_count=12,
+        concept_count=10,
+        episode_count=6,
+        has_vision=True,
+        has_audio=True,
+    )
+    model = sa.get_self_model()
+    assert 0.5 < model["confidence"] <= 0.98
+    assert "Vizuális észlelés" in model["strengths"]
+    assert "Önbizalom=" in sa.format_reflection()

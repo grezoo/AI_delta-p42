@@ -43,6 +43,7 @@ from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyz
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
 from nursery.hu_nlp import analyze_hungarian_text
+from nursery.self_awareness import SelfAwarenessModule
 from nursery.vocab_learner import VocabLearner
 
 logger = logging.getLogger("dp42.brain")
@@ -149,6 +150,7 @@ class SovereignBrain:
         self.concept_graph = ConceptGraph(graph_path=graph_path) if graph_path is not None else ConceptGraph()
         self.epistemic_forager = EpistemicWebForager()
         self.vocab_learner = VocabLearner()
+        self.self_awareness = SelfAwarenessModule()
 
         self.enable_cortex = bool(enable_cortex)
         self.enable_vlm = bool(enable_vlm)
@@ -548,7 +550,8 @@ class SovereignBrain:
                         "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz az AGI fejlődéshez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                     )
                     ctx_head = (
-                        f"[Aktív képességeid: Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Aktív képességeid: Önismereti modul, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Önismeret: {self.self_awareness.format_reflection()}]\n"
                         f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
                     )
                     usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mire vagy kíváncsi vagy mit érzel!'}"
@@ -824,6 +827,16 @@ class SovereignBrain:
             self.theta_engine.reset(14.8)
 
         delta_p = min(0.98, 0.25 * v_l1 + 0.50 * min(1.0, pred_error * 4.0) + 0.15 * self._thought_cloud_strength)
+        self.self_awareness.observe_tick(
+            pred_error=pred_error,
+            delta_p=delta_p,
+            vocab_count=len(self.vocab_learner.get_recent_learned(200)),
+            concept_count=len(self.concept_graph.vocab),
+            episode_count=len(self._episodic_texts),
+            recognized_person=self._recognized_person,
+            has_vision=bool(frame.image_rgb is not None),
+            has_audio=bool(frame.audio_rms > 0.01),
+        )
         sel_idx = int(core_out["selected_action"]) % max(1, len(frame.available_actions))
         sel_name = frame.available_actions[sel_idx]
 

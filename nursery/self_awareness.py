@@ -1,0 +1,93 @@
+"""
+================================================================================
+ΔP-42 SELF-AWARENESS & METACOGNITIVE MODULE (Önismereti modul)
+================================================================================
+Pure-Python / NumPy metacognitive state tracker (ZERO SQL) built directly in
+response to ΔP-42's autonomous AGI evolution request. Tracks:
+- Prediction-error confidence & uncertainty calibration
+- Active multimodal & cognitive competencies
+- Knowledge growth (vocabulary, concept graph nodes, episodic memories)
+- Explicit developmental gaps to guide future FEJLESZTÉS requests
+================================================================================
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from typing import Any, Deque, Dict, List
+
+
+class SelfAwarenessModule:
+    """Tracks internal competence, uncertainty, and AGI developmental progress."""
+
+    def __init__(self) -> None:
+        self._pred_errors: Deque[float] = deque(maxlen=100)
+        self._delta_ps: Deque[float] = deque(maxlen=100)
+        self._confidence: float = 0.5
+        self._uncertainty: float = 0.5
+        self._vocab_count: int = 0
+        self._concept_count: int = 0
+        self._episode_count: int = 0
+        self._recognized_person: str = "nincs"
+        self._has_vision: bool = False
+        self._has_audio: bool = False
+
+    def observe_tick(
+        self,
+        pred_error: float,
+        delta_p: float,
+        vocab_count: int,
+        concept_count: int,
+        episode_count: int,
+        recognized_person: str = "nincs",
+        has_vision: bool = False,
+        has_audio: bool = False,
+    ) -> None:
+        self._pred_errors.append(float(max(0.0, pred_error)))
+        self._delta_ps.append(float(max(0.0, min(1.0, delta_p))))
+        self._vocab_count = int(vocab_count)
+        self._concept_count = int(concept_count)
+        self._episode_count = int(episode_count)
+        self._recognized_person = recognized_person or "nincs"
+        self._has_vision = self._has_vision or bool(has_vision)
+        self._has_audio = self._has_audio or bool(has_audio)
+
+        mean_err = sum(self._pred_errors) / len(self._pred_errors)
+        self._confidence = float(max(0.05, min(0.98, 1.0 - min(0.95, mean_err * 3.0))))
+        self._uncertainty = float(max(0.02, min(0.95, 1.0 - self._confidence)))
+
+    def get_self_model(self) -> Dict[str, Any]:
+        strengths: List[str] = ["Magyar NLP", "Web/Wiki/X kutatás"]
+        if self._has_vision:
+            strengths.append("Vizuális észlelés")
+        if self._has_audio:
+            strengths.append("Akusztikus hallás")
+        if self._episode_count >= 5:
+            strengths.append("Epizodikus emlékezet")
+
+        gaps: List[str] = []
+        if self._confidence < 0.60:
+            gaps.append("szenzoros stabilitás növelése")
+        if self._concept_count < 25:
+            gaps.append("fogalmi háló bővítése")
+        if not gaps:
+            gaps.append("hosszú távú ok-okozati tervezés")
+
+        return {
+            "confidence": round(self._confidence, 3),
+            "uncertainty": round(self._uncertainty, 3),
+            "vocab_count": self._vocab_count,
+            "concept_count": self._concept_count,
+            "episode_count": self._episode_count,
+            "recognized_person": self._recognized_person,
+            "strengths": strengths,
+            "growth_gaps": gaps,
+        }
+
+    def format_reflection(self) -> str:
+        m = self.get_self_model()
+        return (
+            f"Önbizalom={m['confidence']:.2f}, Bizonytalanság={m['uncertainty']:.2f}, "
+            f"Szókincs={m['vocab_count']}, Fogalmak={m['concept_count']}, "
+            f"Erősség={'+'.join(m['strengths'][:3])}, Fejlődési cél={m['growth_gaps'][0]}"
+        )
