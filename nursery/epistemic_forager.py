@@ -107,17 +107,24 @@ class EpistemicWebForager:
             return []
 
     def read_twitter_profile(self, handle: str = "scandallusia") -> List[Dict[str, str]]:
-        """Reads public X/Twitter profile & posts via r.jina.ai without paid X API."""
+        """Reads public X/Twitter profile & actual posts via r.jina.ai without paid X API."""
         h = handle.lstrip("@").strip() or self.mentor_twitter
         try:
             url = f"https://r.jina.ai/https://x.com/{urllib.parse.quote(h)}"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=self.timeout_s + 2.0) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout_s + 3.0) as resp:
                 txt = resp.read().decode("utf-8", errors="ignore")
-            clean = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", txt)
+            # Strip nested [![img](url)](url) markdown links
+            clean = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", txt)
+            clean = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", clean)
+            idx_posts = clean.find("’s posts")
+            if idx_posts == -1:
+                idx_posts = clean.find("'s posts")
+            if idx_posts != -1:
+                clean = clean[idx_posts + 8 :]
             clean = re.sub(r"\s+", " ", clean).strip()
             if clean:
-                return [{"title": f"X/Twitter @{h}", "snippet": clean[:360], "source": "Twitter/X"}]
+                return [{"title": f"X/Twitter @{h}", "snippet": clean[:650], "source": "Twitter/X"}]
         except Exception:
             pass
         return []

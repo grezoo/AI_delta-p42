@@ -399,7 +399,7 @@ class SovereignBrain:
         k_vec = embed_48d(summary)
         with self._lock:
             self._latest_epistemic_query = query[:120]
-            self._latest_epistemic_summary = summary[:280]
+            self._latest_epistemic_summary = summary[:650]
             self._thought_cloud_vec = 0.5 * self._thought_cloud_vec + 0.5 * k_vec
             self._thought_cloud_strength = 1.0
         if results:
@@ -474,16 +474,26 @@ class SovereignBrain:
                 temp_t = self.pfc.compute_language_temperature(maslow_v)
 
                 if reason == "text_input" and text_in and self.enable_epistemic_foraging:
-                    m_trig = re.search(r"(?:nézz(?:él)?\s+utána|olvass\s+utána|keress\s+rá|keress|olvass|mi az a)\s+(?:a[z]?\s+)?(.+)", text_in.lower())
-                    if m_trig:
-                        terms = [w for w in extract_concepts(m_trig.group(1)) if w not in {"utána", "keress", "olvass"}][:3]
-                        q_topic = " ".join(terms)
-                        if q_topic:
-                            self._run_epistemic_search(q_topic, force=True)
-                            with self._lock:
-                                ep = self._latest_epistemic_summary
-                            if ep:
-                                text_in = f"Utánaolvastál a(z) '{q_topic}' témának: {ep}. Mondd el 1-2 saját magyar mondatban!"
+                    low_in = text_in.lower()
+                    m_tw = re.search(r"@([a-zA-Z0-9_]{2,30})", text_in)
+                    if m_tw or any(k in low_in for k in ("twitter", "tweet", "scandallusia", "profil")):
+                        q_topic = f"@{m_tw.group(1)}" if m_tw else f"@{self.epistemic_forager.mentor_twitter}"
+                        self._run_epistemic_search(q_topic, force=True)
+                        with self._lock:
+                            ep = self._latest_epistemic_summary
+                        if ep:
+                            text_in = f"Elolvastad a(z) {q_topic} X/Twitter posztjait: {ep[:560]}. Foglald össze magyarul a fő témákat!"
+                    else:
+                        m_trig = re.search(r"(?:nézz(?:él)?\s+utána|olvass\s+utána|olvasd\s+el|nézd\s+meg|keress\s+rá|keress|olvass|mi az a)\s+(?:a[z]?\s+)?(.+)", low_in)
+                        if m_trig:
+                            terms = [w for w in extract_concepts(m_trig.group(1)) if w not in {"utána", "keress", "olvass", "olvasd", "nézd"}][:3]
+                            q_topic = " ".join(terms)
+                            if q_topic:
+                                self._run_epistemic_search(q_topic, force=True)
+                                with self._lock:
+                                    ep = self._latest_epistemic_summary
+                                if ep:
+                                    text_in = f"Utánaolvastál a(z) '{q_topic}' témának: {ep[:450]}. Mondd el 1-2 saját magyar mondatban!"
 
                 with self._lock:
                     vis = self._visual_percept or "első képkocka elemzése folyamatban"
@@ -510,8 +520,8 @@ class SovereignBrain:
                     )
                     usr_msg = (
                         f"Korábbi párbeszéd: {hist[:220]}\n"
-                        f"Friss olvasmány: {forg[:140]}\n"
-                        f"Felhasználó üzenete: {text_in[:300]}"
+                        f"Friss olvasmány: {forg[:260]}\n"
+                        f"Felhasználó üzenete: {text_in[:620]}"
                     )
                 else:
                     sys_msg = (
