@@ -325,7 +325,7 @@ class SovereignBrain:
                     p.thumbnail((448, 448))
                     pil_frames.append(p)
                 content = [{"type": "image", "image": p} for p in pil_frames]
-                content.append({"type": "text", "text": "Kezdd így: 'A kamerán látom:' és nevezd meg röviden a látható személyt, tárgyakat, színeket és mozgást!"})
+                content.append({"type": "text", "text": "Kezdd így: 'A kamerán látom:' és pontosan nevezd meg a személyt, a szoba hátterét (fal, polc, bútor) és a tárgyakat!"})
                 msgs = [
                     {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 mondatban (személy, tárgyak, fények), költői képek nélkül."},
                     {"role": "user", "content": content},
@@ -544,15 +544,16 @@ class SovereignBrain:
                     m_dev = re.search(r"FEJLESZT[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
                     if m_dev:
                         req_txt = m_dev.group(1).strip()
-                        with self._lock:
-                            self._dev_requests.append(req_txt)
-                        try:
-                            import json as _json
-                            self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
-                            with open(self._dev_req_file, "a", encoding="utf-8") as df:
-                                df.write(_json.dumps({"ts": time.time(), "request": req_txt, "goal": goal}, ensure_ascii=False) + "\n")
-                        except Exception:
-                            pass
+                        if req_txt and not (req_txt.startswith("<") and ">" in req_txt):
+                            with self._lock:
+                                self._dev_requests.append(req_txt)
+                            try:
+                                import json as _json
+                                self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
+                                with open(self._dev_req_file, "a", encoding="utf-8") as df:
+                                    df.write(_json.dumps({"ts": time.time(), "request": req_txt, "goal": goal}, ensure_ascii=False) + "\n")
+                            except Exception:
+                                pass
                     m_search = re.search(r"KERES[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
                     if m_search and self.enable_epistemic_foraging:
                         if self._foraging_thread and self._foraging_thread.is_alive():
