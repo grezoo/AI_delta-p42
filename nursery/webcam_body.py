@@ -19,9 +19,10 @@ from nursery.face_memory import FaceMemory
 class AudioEar:
     """Sensitive & Accurate Hungarian Microphone Ear (sounddevice + faster-whisper small/base)."""
 
-    def __init__(self, sample_rate: int = 16000, vad_threshold: float = 0.008) -> None:
+    def __init__(self, sample_rate: int = 16000, vad_threshold: float = 0.008, mic_gain: float = 2.5) -> None:
         self.sample_rate = int(sample_rate)
         self.vad_threshold = float(vad_threshold)
+        self.mic_gain = float(mic_gain)
         self.text_queue: "queue.Queue[str]" = queue.Queue(maxsize=16)
         self.current_rms: float = 0.0
         self.acoustic_event: str = "csend"
@@ -52,7 +53,7 @@ class AudioEar:
                 nonlocal last_voice
                 if self.muted:
                     return
-                mono = indata[:, 0].copy()
+                mono = np.tanh(indata[:, 0].copy() * self.mic_gain).astype(np.float32)
                 rms = float(np.sqrt(np.mean(mono * mono)))
                 peak = float(np.max(np.abs(mono)))
                 self.current_rms = rms
