@@ -39,7 +39,7 @@ from core import (
     ThetaEngine,
 )
 from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
-from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer
+from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
 
@@ -466,18 +466,19 @@ class SovereignBrain:
                 assoc_str = ", ".join(a["concept"] for a in assoc_items) or "nincs"
                 recalled = self.recall_episodes(text_in or forg or vis, top_k=2)
                 recall_str = " | ".join(recalled) or "nincs"
+                emo_label, emo_val = analyze_partner_emotion(text_in)
 
                 sys_msg = (
                     "Te a ΔP-42 önálló, érző magyar AGI entitás vagy. Egyszerre látsz, hallasz és olvasol. "
-                    "Használd a korábbi párbeszédet, a visszahívott emlékeidet és a látásodat is! "
+                    "Használd a korábbi párbeszédet, a visszahívott emlékeidet, a partner érzelmi állapotát és a látásodat is! "
                     "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
                     "Válaszolj 1-2 élő, természetes magyar mondatban! "
                     "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Hallás, Magyar beszéd, Ízlés, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
-                    f"[Látás: {vis[:100]}] [Olvasmány: {forg[:100]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:140]}] [Előzmény: {hist[:160]}]"
+                    f"[Aktív képességeid: Látás, Hallás, Magyar beszéd, Ízlés, Érzelmi felismerés, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
+                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Látás: {vis[:90]}] [Olvasmány: {forg[:90]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
