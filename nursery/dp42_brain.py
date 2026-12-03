@@ -42,6 +42,7 @@ from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
+from nursery.vocab_learner import VocabLearner
 
 logger = logging.getLogger("dp42.brain")
 _GGUF_DIR = Path(__file__).resolve().parent.parent / "models" / "gguf"
@@ -141,9 +142,10 @@ class SovereignBrain:
         self.hippocampus_nrem = HippocampusNREM()
         self.rem_sandbox = REMSandbox()
 
-        # Gate 4: Graph & Forager
+        # Gate 4: Graph, Forager & VocabLearner
         self.concept_graph = ConceptGraph(graph_path=graph_path) if graph_path is not None else ConceptGraph()
         self.epistemic_forager = EpistemicWebForager()
+        self.vocab_learner = VocabLearner()
 
         self.enable_cortex = bool(enable_cortex)
         self.enable_vlm = bool(enable_vlm)
@@ -385,6 +387,7 @@ class SovereignBrain:
             self._thought_cloud_vec = 0.5 * self._thought_cloud_vec + 0.5 * k_vec
             self._thought_cloud_strength = 1.0
         if results:
+            self.vocab_learner.learn_from_text(summary, source="foraging")
             with self._lock:
                 self.concept_graph.observe(summary, valence=0.35)
                 self._epistemic_reward_pulse = 1.0
@@ -467,6 +470,9 @@ class SovereignBrain:
                 recalled = self.recall_episodes(text_in or forg or vis, top_k=2)
                 recall_str = " | ".join(recalled) or "nincs"
                 emo_label, emo_val = analyze_partner_emotion(text_in)
+                if text_in:
+                    self.vocab_learner.learn_from_text(text_in, source="dialogue")
+                learned_str = ", ".join(self.vocab_learner.get_recent_learned(4)) or "nincs"
 
                 sys_msg = (
                     "Te a ΔP-42 önálló, érző magyar AGI entitás vagy. Egyszerre látsz, hallasz és olvasol. "
@@ -477,8 +483,8 @@ class SovereignBrain:
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Hallás, Magyar beszéd, Ízlés, Érzelmi felismerés, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
-                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
+                    f"[Aktív képességeid: Látás, Hallás, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
+                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
@@ -590,6 +596,7 @@ class SovereignBrain:
             def _persist_all():
                 self.concept_graph.save()
                 self._save_episodes()
+                self.vocab_learner.save()
             nrem_res = self.nrem_watchdog.run_guarded(
                 lambda: self.hippocampus_nrem.consolidate(self._transient_episodes, _persist_all)
             )
