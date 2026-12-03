@@ -74,6 +74,7 @@ class SensoryFrame:
     emergency_override: bool = False
     is_sleep_requested: bool = False
     faces_count: int = 0
+    recognized_person: str = "nincs"
     maslow_overrides: Optional[Dict[int, float]] = None
     available_actions: List[str] = field(default_factory=lambda: ["observe", "focus", "ask_question", "rest"])
 
@@ -172,6 +173,7 @@ class SovereignBrain:
         self._high_dissonance_ticks: int = 0
         self._explore_gain: float = 1.0
         self._faces_count: int = 0
+        self._recognized_person: str = "nincs"
         self._active_topic: str = ""
         self._last_face_saved_at: float = 0.0
 
@@ -503,7 +505,7 @@ class SovereignBrain:
                 )
                 ctx_head = (
                     f"[Aktív képességeid: Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
-                    f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Szövegelemzés: szándék={hu_nlp['intent']}, tövek={','.join(hu_nlp['stems'][:4]) or 'nincs'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
+                    f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Szövegelemzés: szándék={hu_nlp['intent']}, tövek={','.join(hu_nlp['stems'][:4]) or 'nincs'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}, Felismert: {self._recognized_person}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
@@ -661,6 +663,7 @@ class SovereignBrain:
 
         with self._lock:
             self._faces_count = int(frame.faces_count)
+            self._recognized_person = str(frame.recognized_person or "nincs")
             if self._faces_count > 0 and self._visual_percept and (t_now - self._last_face_saved_at) >= 12.0:
                 self._last_face_saved_at = t_now
                 face_mem = f"Arc-emlék ({self._faces_count} arc): {self._visual_percept[:120]}"

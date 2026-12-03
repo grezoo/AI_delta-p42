@@ -13,6 +13,7 @@ import numpy as np
 
 from nursery.brain_dashboard import BrainDashboardServer
 from nursery.dp42_brain import SensoryFrame, SovereignBrain
+from nursery.face_memory import FaceMemory
 
 
 class AudioEar:
@@ -221,6 +222,8 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
     if cap is None:
         cap = cv2.VideoCapture(camera_index)
     prev_gray: Optional[np.ndarray] = None
+    face_mem = FaceMemory()
+    recognized_person = "nincs"
     face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml") if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data") else None
     last_faces: list = []
     t0 = time.perf_counter()
@@ -243,6 +246,13 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     mask = cv2.inRange(ycrcb, np.array([40, 133, 77], dtype=np.uint8), np.array([240, 173, 127], dtype=np.uint8))
                     cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                     last_faces = [cv2.boundingRect(c) for c in cnts if cv2.contourArea(c) > 900][:3]
+                if len(last_faces) > 0 and int((t_tick - t0) * 50) % 25 == 0:
+                    fx, fy, fw, fh = last_faces[0]
+                    sx, sy = bgr.shape[1] / 320.0, bgr.shape[0] / 240.0
+                    crop = bgr[int(fy * sy):int((fy + fh) * sy), int(fx * sx):int((fx + fw) * sx)]
+                    recognized_person = face_mem.identify_or_register(crop)
+                elif len(last_faces) == 0:
+                    recognized_person = "nincs"
             rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
             txt_in = None
             try:
@@ -257,7 +267,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                 taste_in = taste_q.get_nowait()
             except queue.Empty:
                 pass
-            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, taste_profile=taste_in, audio_rms=ear.current_rms * 3000.0, faces_count=len(last_faces)))
+            out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, taste_profile=taste_in, audio_rms=ear.current_rms * 3000.0, faces_count=len(last_faces), recognized_person=recognized_person))
             if out.latest_thought and out.latest_thought != last_spoken:
                 last_spoken = out.latest_thought
                 mouth.speak(out.latest_thought)
