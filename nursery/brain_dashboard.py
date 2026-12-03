@@ -13,12 +13,13 @@ _HTML = """<!doctype html>
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{background:#111a27;padding:12px;border-radius:8px;border:1px solid #1e293b}
 input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff}</style></head>
 <body><h2>ΔP-42 V2 Szuverén Kognitív Mag</h2>
-<div class="grid"><div class="card" id="tele">Betöltés...</div>
+<div class="grid"><div class="card"><img src="/api/cam.jpg" id="cam" style="width:100%;border-radius:6px;margin-bottom:8px"><pre id="tele">Betöltés...</pre></div>
 <div class="card"><input id="msg" placeholder="Üzenet P42-nek..." style="width:72%"><button onclick="send()">Küldés</button><pre id="thought"></pre></div></div>
 <script>
 async function poll(){try{const r=await fetch('/api/state');const d=await r.json();
 document.getElementById('tele').innerText=JSON.stringify({tick:d.tick,theta:d.theta_deg,delta_p:d.delta_p,goal:d.active_goal,beta:d.beta_synesthesia,T:d.language_temperature,cortex:d.cortex_status,bus:d.bus_packets,vis:d.visual_percept},null,2);
-document.getElementById('thought').innerText=d.latest_thought||'';}catch(e){}}
+document.getElementById('thought').innerText=d.latest_thought||'';
+document.getElementById('cam').src='/api/cam.jpg?t='+Date.now();}catch(e){}}
 async function send(){const t=document.getElementById('msg').value;if(!t)return;
 await fetch('/api/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
 document.getElementById('msg').value='';}
@@ -33,12 +34,15 @@ class BrainDashboardServer:
         self.on_say = on_say
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
+        self._cam_jpg: bytes = b""
         self._server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
 
-    def update_state(self, state: Dict[str, Any]) -> None:
+    def update_state(self, state: Dict[str, Any], cam_jpeg: Optional[bytes] = None) -> None:
         with self._lock:
             self._state = dict(state)
+            if cam_jpeg is not None:
+                self._cam_jpg = cam_jpeg
 
     def start(self) -> int:
         parent = self
@@ -55,6 +59,14 @@ class BrainDashboardServer:
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.end_headers()
                     self.wfile.write(body)
+                elif self.path.startswith("/api/cam.jpg"):
+                    with parent._lock:
+                        img = parent._cam_jpg
+                    self.send_response(200 if img else 204)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.end_headers()
+                    if img:
+                        self.wfile.write(img)
                 else:
                     body = _HTML.encode("utf-8")
                     self.send_response(200)

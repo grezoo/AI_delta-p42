@@ -124,22 +124,26 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                 except queue.Empty:
                     pass
             out = brain.step(SensoryFrame(sensory_vec_48d=vis_48d, image_rgb=rgb, text_input=txt_in, audio_rms=ear.current_rms * 3000.0))
-            dash.update_state({
-                "tick": out.tick,
-                "theta_deg": out.theta_deg,
-                "delta_p": out.delta_p_tension,
-                "active_goal": out.active_goal,
-                "beta_synesthesia": out.beta_synesthesia,
-                "language_temperature": out.language_temperature,
-                "cortex_status": out.cortex_status,
-                "visual_percept": out.visual_percept,
-                "epistemic_query": out.latest_epistemic_query,
-                "epistemic_summary": out.latest_epistemic_summary,
-                "latest_thought": out.latest_thought,
-                "bus_packets": out.bus_packets,
-                "dev_requests": out.dev_requests,
-                "motion": round(motion, 4),
-            })
+            _, jpg_buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            dash.update_state(
+                {
+                    "tick": out.tick,
+                    "theta_deg": out.theta_deg,
+                    "delta_p": out.delta_p_tension,
+                    "active_goal": out.active_goal,
+                    "beta_synesthesia": out.beta_synesthesia,
+                    "language_temperature": out.language_temperature,
+                    "cortex_status": out.cortex_status,
+                    "visual_percept": out.visual_percept,
+                    "epistemic_query": out.latest_epistemic_query,
+                    "epistemic_summary": out.latest_epistemic_summary,
+                    "latest_thought": out.latest_thought,
+                    "bus_packets": out.bus_packets,
+                    "dev_requests": out.dev_requests,
+                    "motion": round(motion, 4),
+                },
+                cam_jpeg=bytes(jpg_buf),
+            )
             dt = time.perf_counter() - t_tick
             if dt < 0.02:
                 time.sleep(0.02 - dt)

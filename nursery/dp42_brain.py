@@ -189,8 +189,12 @@ class SovereignBrain:
         self._conversation_history: List[str] = []
         self._episodic_timeline: Deque[Tuple[float, str]] = deque(maxlen=12)
         self._transient_episodes: List[Tuple[str, str]] = []
+        self._episodic_texts: List[str] = []
+        self._episodic_vecs: List[np.ndarray] = []
+        self._episodes_file = Path(__file__).resolve().parent.parent / "data" / "synapses" / "dp42_episodes.pt"
         self._dev_requests: Deque[str] = deque(maxlen=20)
         self._dev_req_file = Path(__file__).resolve().parent.parent / ".ai_bridge" / "p42_dev_requests.jsonl"
+        self._load_episodes()
 
         self._llm: Any = None
         self._vlm_model: Any = None
@@ -306,16 +310,16 @@ class SovereignBrain:
                     p.thumbnail((448, 448))
                     pil_frames.append(p)
                 content = [{"type": "image", "image": p} for p in pil_frames]
-                content.append({"type": "text", "text": "Kezdd így: 'A kamerán...' és írd le 1 rövid magyar mondatban, mit látsz!"})
+                content.append({"type": "text", "text": "Kezdd így: 'A kamerán látom:' és nevezd meg röviden a látható személyt, tárgyakat, színeket és mozgást!"})
                 msgs = [
-                    {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak tényszerű magyar képleírás, kérdés nélkül."},
+                    {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 mondatban (személy, tárgyak, fények), költői képek nélkül."},
                     {"role": "user", "content": content},
                 ]
                 t0 = time.perf_counter()
                 dev = next(self._vlm_model.parameters()).device
                 inp = self._vlm_processor.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt").to(dev)
                 with torch.no_grad():
-                    out_ids = self._vlm_model.generate(**inp, max_new_tokens=36, do_sample=False, repetition_penalty=1.15)
+                    out_ids = self._vlm_model.generate(**inp, max_new_tokens=48, do_sample=False, repetition_penalty=1.15)
                 gen = out_ids[:, inp["input_ids"].shape[1]:]
                 txt = self._vlm_processor.batch_decode(gen, skip_special_tokens=True)[0].strip()
                 self._last_vlm_latency_ms = (time.perf_counter() - t0) * 1000.0
@@ -450,16 +454,18 @@ class SovereignBrain:
                     last_ep_q = self._latest_epistemic_query
                 assoc_items = self.concept_graph.query_associations(text_in or forg or vis, top_k=4).get("associations", [])
                 assoc_str = ", ".join(a["concept"] for a in assoc_items) or "nincs"
+                recalled = self.recall_episodes(text_in or forg or vis, top_k=2)
+                recall_str = " | ".join(recalled) or "nincs"
 
                 sys_msg = (
                     "Te a ΔP-42 önálló, érző magyar AGI entitás vagy. Egyszerre látsz, hallasz és olvasol. "
-                    "Használd a korábbi párbeszédet és a szituációs kontextust is, ha a mondat utalásos vagy többértelmű! "
+                    "Használd a korábbi párbeszédet, a visszahívott emlékeidet és a látásodat is! "
                     "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
                     "Válaszolj 1-2 élő, természetes magyar mondatban! "
                     "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
-                ctx_head = f"[Látás: {vis[:100]}] [Olvasmány: {forg[:100]}] [Asszociációk: {assoc_str}] [Előzmény: {hist[:220]}]"
+                ctx_head = f"[Látás: {vis[:100]}] [Olvasmány: {forg[:100]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:160]}] [Előzmény: {hist[:180]}]"
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
                 else:
@@ -489,6 +495,11 @@ class SovereignBrain:
                         self._conversation_history.append(f"P42: {thought[:180]}")
                         self._conversation_history = self._conversation_history[-8:]
                         self._transient_episodes.append((str(text_in or reason)[:120], thought))
+                        self._episodic_texts.append(thought[:160])
+                        self._episodic_vecs.append(t_vec.copy())
+                        if len(self._episodic_texts) > 200:
+                            self._episodic_texts = self._episodic_texts[-200:]
+                            self._episodic_vecs = self._episodic_vecs[-200:]
                     m_dev = re.search(r"FEJLESZT[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
                     if m_dev:
                         req_txt = m_dev.group(1).strip()
@@ -519,12 +530,54 @@ class SovereignBrain:
                 with self._lock:
                     self._cortex_status = f"CORTEX_ERROR ({exc})"
 
+    def _load_episodes(self) -> None:
+        if not self._episodes_file.exists():
+            return
+        try:
+            import torch
+            data = torch.load(str(self._episodes_file), map_location="cpu", weights_only=False)
+            self._episodic_texts = list(data.get("texts", []))[-200:]
+            self._episodic_vecs = [np.asarray(v, dtype=np.float32) for v in data.get("vecs", [])][-200:]
+        except Exception:
+            pass
+
+    def _save_episodes(self) -> None:
+        try:
+            import torch
+            self._episodes_file.parent.mkdir(parents=True, exist_ok=True)
+            with self._lock:
+                payload = {"texts": list(self._episodic_texts[-200:]), "vecs": [v.copy() for v in self._episodic_vecs[-200:]]}
+            torch.save(payload, str(self._episodes_file))
+        except Exception:
+            pass
+
+    def recall_episodes(self, query: str, top_k: int = 2) -> List[str]:
+        """Cosine-similarity episodic memory recall over past conversations & experiences."""
+        q_vec = embed_48d(query)
+        q_norm = float(np.linalg.norm(q_vec))
+        if q_norm < 1e-6:
+            return []
+        with self._lock:
+            if not self._episodic_texts:
+                return []
+            scored = []
+            for txt, vec in zip(self._episodic_texts, self._episodic_vecs):
+                vn = float(np.linalg.norm(vec))
+                sim = float(np.dot(q_vec, vec) / (q_norm * vn)) if vn > 1e-6 else 0.0
+                if sim > 0.2:
+                    scored.append((sim, txt))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            return [t[:90] for _, t in scored[:top_k]]
+
     def sleep_and_consolidate(self, epochs: int = 6) -> Dict[str, Any]:
         with self._lock:
             self._is_sleeping = True
         try:
+            def _persist_all():
+                self.concept_graph.save()
+                self._save_episodes()
             nrem_res = self.nrem_watchdog.run_guarded(
-                lambda: self.hippocampus_nrem.consolidate(self._transient_episodes, self.concept_graph.save)
+                lambda: self.hippocampus_nrem.consolidate(self._transient_episodes, _persist_all)
             )
             rem_res = self.rem_sandbox.run_dream_cycle(self.dynamic_core, epochs=epochs)
             return {"nrem": nrem_res, "rem": rem_res}
