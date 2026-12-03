@@ -171,6 +171,7 @@ class SovereignBrain:
         self._high_dissonance_ticks: int = 0
         self._explore_gain: float = 1.0
         self._faces_count: int = 0
+        self._active_topic: str = ""
 
         # Internal state
         self._last_maslow_v = np.array([0.22, 0.15, 0.35, 0.30, 0.42], dtype=np.float32)
@@ -487,8 +488,8 @@ class SovereignBrain:
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Témaváltó gombok, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X + arXiv kereső]\n"
-                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
+                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X + arXiv kereső]\n"
+                    f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
@@ -649,6 +650,10 @@ class SovereignBrain:
             if frame.image_rgb is not None and (not self._frame_buffer or (t_now - self._frame_buffer[-1][0]) >= 0.35):
                 self._frame_buffer.append((t_now, frame.image_rgb.copy()))
             if frame.text_input:
+                new_concepts = extract_concepts(frame.text_input)
+                if new_concepts and new_concepts[0] != self._active_topic:
+                    self._active_topic = new_concepts[0]
+                    self._conversation_history = self._conversation_history[-2:]
                 self._conversation_history.append(f"Mentor: {frame.text_input[:180]}")
                 self._conversation_history = self._conversation_history[-8:]
                 self.concept_graph.observe(frame.text_input, valence=frame.reward_valence)
