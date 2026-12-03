@@ -16,9 +16,9 @@ from nursery.dp42_brain import SensoryFrame, SovereignBrain
 
 
 class AudioEar:
-    """Non-blocking Hungarian Microphone Ear (sounddevice + faster-whisper tiny)."""
+    """Sensitive & Accurate Hungarian Microphone Ear (sounddevice + faster-whisper small/base)."""
 
-    def __init__(self, sample_rate: int = 16000, vad_threshold: float = 0.014) -> None:
+    def __init__(self, sample_rate: int = 16000, vad_threshold: float = 0.008) -> None:
         self.sample_rate = int(sample_rate)
         self.vad_threshold = float(vad_threshold)
         self.text_queue: "queue.Queue[str]" = queue.Queue(maxsize=16)
@@ -34,7 +34,14 @@ class AudioEar:
             import sounddevice as sd  # type: ignore
             from faster_whisper import WhisperModel  # type: ignore
 
-            self._whisper = WhisperModel("tiny", device="cpu", compute_type="int8")
+            for m_size in ("small", "base", "tiny"):
+                try:
+                    self._whisper = WhisperModel(m_size, device="cpu", compute_type="int8")
+                    break
+                except Exception:
+                    continue
+            if self._whisper is None:
+                return
             self._running = True
             buf: list[np.ndarray] = []
             last_voice = 0.0
@@ -72,7 +79,13 @@ class AudioEar:
                         buf = []
                     if len(audio) < int(self.sample_rate * 0.4):
                         continue
-                    segs, _ = self._whisper.transcribe(audio, language="hu", beam_size=1)
+                    segs, _ = self._whisper.transcribe(
+                        audio,
+                        language="hu",
+                        beam_size=3,
+                        vad_filter=True,
+                        initial_prompt="Magyar nyelvű párbeszéd a ΔP-42 entitással.",
+                    )
                     txt = " ".join(s.text.strip() for s in segs if getattr(s, "no_speech_prob", 0.0) < 0.6).strip()
                     if txt:
                         try:
