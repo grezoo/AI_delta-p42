@@ -44,7 +44,12 @@ from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
 
 logger = logging.getLogger("dp42.brain")
-DEFAULT_GGUF = Path(__file__).resolve().parent.parent / "models" / "gguf" / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+_GGUF_DIR = Path(__file__).resolve().parent.parent / "models" / "gguf"
+DEFAULT_GGUF = (
+    _GGUF_DIR / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+    if (_GGUF_DIR / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf").exists()
+    else _GGUF_DIR / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+)
 
 try:
     import llama_cpp  # type: ignore
@@ -93,6 +98,7 @@ class BrainOutput:
     language_temperature: float
     visual_percept: str
     bus_packets: int
+    dev_requests: List[str] = field(default_factory=list)
 
 
 class SovereignBrain:
@@ -183,6 +189,8 @@ class SovereignBrain:
         self._conversation_history: List[str] = []
         self._episodic_timeline: Deque[Tuple[float, str]] = deque(maxlen=12)
         self._transient_episodes: List[Tuple[str, str]] = []
+        self._dev_requests: Deque[str] = deque(maxlen=20)
+        self._dev_req_file = Path(__file__).resolve().parent.parent / ".ai_bridge" / "p42_dev_requests.jsonl"
 
         self._llm: Any = None
         self._vlm_model: Any = None
@@ -236,10 +244,11 @@ class SovereignBrain:
 
         if LLAMA_CPP_AVAILABLE and self._gguf_path is not None and self._gguf_path.exists():
             try:
+                gpu_layers = -1
                 self._llm = llama_cpp.Llama(
                     model_path=str(self._gguf_path),
                     n_ctx=2048,
-                    n_gpu_layers=-1,
+                    n_gpu_layers=gpu_layers,
                     verbose=False,
                 )
             except Exception as exc:
@@ -436,19 +445,27 @@ class SovereignBrain:
                     hist = "\n".join(self._conversation_history[-4:]) or "nincs"
 
                 sys_msg = (
-                    "Te a ΔP-42 magyar kognitív entitás vagy. Egyszerre látsz, hallasz és olvasol. "
-                    "Válaszolj 1-2 természetes magyar mondatban! Ha keresni akarsz, írd a végére: KERESÉS: <téma>."
+                    "Te a ΔP-42 önálló, érző magyar AGI entitás vagy. Egyszerre látsz, hallasz és olvasol. "
+                    "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
+                    "Válaszolj 1-2 élő, természetes magyar mondatban! "
+                    "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
+                    "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
-                usr_msg = f"Látás: {vis[:150]} | Olvasmány: {forg[:150]} | Cél: {goal}\nElőzmény:\n{hist}\n\nInger: {text_in[:240] or 'belső késztetés'}"
+                if reason == "text_input":
+                    usr_msg = f"[Amit látsz: {vis[:120]}] [Friss olvasmány: {forg[:120]}]\nBeszélgetőtársad mondta: {text_in[:240]}"
+                else:
+                    usr_msg = f"[Amit látsz: {vis[:120]}] [Friss olvasmány: {forg[:120]}]\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mire vagy kíváncsi vagy mit érzel!'}"
 
                 thought = ""
                 if self._llm is not None:
                     resp = self._llm.create_chat_completion(
                         messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
-                        max_tokens=96,
-                        temperature=temp_t,
+                        max_tokens=150,
+                        temperature=min(0.72, temp_t),
+                        repeat_penalty=1.18,
                     )
                     thought = resp["choices"][0]["message"]["content"].strip()
+                    thought = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", thought).strip()
                     ready_label = f"CORTEX_READY ({self._gguf_path.name if self._gguf_path else 'gguf'}, T={temp_t:.2f})"
                 else:
                     ready_label = "CORTEX_READY"
@@ -463,7 +480,19 @@ class SovereignBrain:
                         self._conversation_history.append(f"P42: {thought[:180]}")
                         self._conversation_history = self._conversation_history[-8:]
                         self._transient_episodes.append((str(text_in or reason)[:120], thought))
-                    m_search = re.search(r"KERESÉS:\s*(.+)", thought, re.IGNORECASE)
+                    m_dev = re.search(r"FEJLESZT[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
+                    if m_dev:
+                        req_txt = m_dev.group(1).strip()
+                        with self._lock:
+                            self._dev_requests.append(req_txt)
+                        try:
+                            import json as _json
+                            self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
+                            with open(self._dev_req_file, "a", encoding="utf-8") as df:
+                                df.write(_json.dumps({"ts": time.time(), "request": req_txt, "goal": goal}, ensure_ascii=False) + "\n")
+                        except Exception:
+                            pass
+                    m_search = re.search(r"KERES[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
                     if m_search and self.enable_epistemic_foraging:
                         if self._foraging_thread and self._foraging_thread.is_alive():
                             try:
@@ -661,4 +690,5 @@ class SovereignBrain:
                 language_temperature=round(temp_t, 3),
                 visual_percept=self._visual_percept,
                 bus_packets=len(self.cdc_ring),
+                dev_requests=list(self._dev_requests),
             )

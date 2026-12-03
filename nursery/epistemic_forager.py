@@ -1,46 +1,86 @@
-"""Autonomous Epistemic Web Forager (HU Wikipedia + Random Trending Rotation)."""
+"""Autonomous Fast Parallel Epistemic Web Forager (HU/EN Wikipedia + DuckDuckGo + TTL Cache)."""
 
 from __future__ import annotations
 
 from collections import deque
+import concurrent.futures
 import json
 import re
-from typing import Deque, Dict, List
+import threading
+import time
+from typing import Deque, Dict, List, Tuple
 import urllib.parse
 import urllib.request
 
 
 class EpistemicWebForager:
-    def __init__(self, timeout_s: float = 6.0) -> None:
+    def __init__(self, timeout_s: float = 4.5, cache_ttl_s: float = 300.0) -> None:
         self.timeout_s = float(timeout_s)
+        self.cache_ttl_s = float(cache_ttl_s)
         self._seen_titles: Deque[str] = deque(maxlen=40)
+        self._cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
+        self._lock = threading.RLock()
 
     def _get_json(self, url: str) -> Dict:
         req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Educational Research)"})
         with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
-    def search_web_direct(self, query: str) -> List[Dict[str, str]]:
-        q = urllib.parse.quote(query.strip()[:120])
-        if not q:
+    def _query_wiki(self, lang: str, q_enc: str) -> List[Dict[str, str]]:
+        try:
+            url = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={q_enc}&srlimit=3&format=json"
+            data = self._get_json(url)
+            hits = data.get("query", {}).get("search", [])
+            return [
+                {
+                    "title": h.get("title", ""),
+                    "snippet": re.sub(r"<[^>]+>", "", h.get("snippet", "")),
+                    "source": f"Wikipedia-{lang.upper()}",
+                }
+                for h in hits
+                if h.get("snippet")
+            ]
+        except Exception:
             return []
-        for lang in ("hu", "en"):
-            try:
-                url = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&srlimit=3&format=json"
-                data = self._get_json(url)
-                hits = data.get("query", {}).get("search", [])
-                if hits:
-                    return [
-                        {
-                            "title": h.get("title", ""),
-                            "snippet": re.sub(r"<[^>]+>", "", h.get("snippet", "")),
-                            "source": f"Wikipedia-{lang.upper()}",
-                        }
-                        for h in hits
-                    ]
-            except Exception:
-                continue
+
+    def _query_ddg(self, q_enc: str) -> List[Dict[str, str]]:
+        try:
+            url = f"https://api.duckduckgo.com/?q={q_enc}&format=json&no_html=1&skip_disambig=1"
+            data = self._get_json(url)
+            abstract = (data.get("AbstractText") or "").strip()
+            heading = (data.get("Heading") or "").strip()
+            if abstract:
+                return [{"title": heading or "DuckDuckGo", "snippet": abstract[:260], "source": "DuckDuckGo"}]
+        except Exception:
+            pass
         return []
+
+    def search_web_direct(self, query: str) -> List[Dict[str, str]]:
+        clean_q = query.strip()[:120]
+        if not clean_q:
+            return []
+        now = time.perf_counter()
+        with self._lock:
+            cached = self._cache.get(clean_q.lower())
+            if cached and (now - cached[0]) < self.cache_ttl_s:
+                return list(cached[1])
+
+        q_enc = urllib.parse.quote(clean_q)
+        results: List[Dict[str, str]] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            f_hu = pool.submit(self._query_wiki, "hu", q_enc)
+            f_en = pool.submit(self._query_wiki, "en", q_enc)
+            f_ddg = pool.submit(self._query_ddg, q_enc)
+            for fut in (f_hu, f_ddg, f_en):
+                try:
+                    results.extend(fut.result(timeout=self.timeout_s + 0.5))
+                except Exception:
+                    continue
+
+        if results:
+            with self._lock:
+                self._cache[clean_q.lower()] = (now, results[:5])
+        return results[:5]
 
     def browse_trending_when_bored(self) -> List[Dict[str, str]]:
         try:

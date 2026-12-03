@@ -59,8 +59,11 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                 "language_temperature": out.language_temperature,
                 "cortex_status": out.cortex_status,
                 "visual_percept": out.visual_percept,
+                "epistemic_query": out.latest_epistemic_query,
+                "epistemic_summary": out.latest_epistemic_summary,
                 "latest_thought": out.latest_thought,
                 "bus_packets": out.bus_packets,
+                "dev_requests": out.dev_requests,
                 "motion": round(motion, 4),
             })
             dt = time.perf_counter() - t_tick
