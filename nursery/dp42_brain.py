@@ -310,7 +310,8 @@ class SovereignBrain:
             with self._lock:
                 frames = [fr for _, fr in self._frame_buffer]
                 delta = self._last_thalamus_delta
-            if not frames or (now - last_vis) < (0.9 if delta >= 0.25 else 2.8):
+                lang_busy = self._cortex_status == "CORTEX_THINKING"
+            if lang_busy or not frames or (now - last_vis) < (1.2 if delta >= 0.25 else 4.5):
                 continue
             last_vis = now
             if float(np.mean(frames[-1])) < 5.0:
@@ -414,9 +415,9 @@ class SovereignBrain:
                     self._episodic_vecs = self._episodic_vecs[-200:]
             links = [a["concept"] for a in self.concept_graph.query_associations(summary, top_k=3).get("associations", [])]
             if links:
-                summary = f"{summary[:180]} | Összefüggés: {', '.join(links)}"
+                summary = f"{summary[:480]} | Összefüggés: {', '.join(links)}"
                 with self._lock:
-                    self._latest_epistemic_summary = summary[:280]
+                    self._latest_epistemic_summary = summary[:650]
         self._publish_packet("ForagingCortex", "PFC", summary[:240], vec_48d=k_vec)
 
     def _dispatch_cortex_wake(self, reason: str, text_input: Optional[str], pred_error: float, theta_deg: float, delta_p: float, thalamus_delta: float, g_agc: float, selected_action: str) -> None:
