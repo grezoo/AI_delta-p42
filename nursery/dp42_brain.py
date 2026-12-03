@@ -193,6 +193,7 @@ class SovereignBrain:
         self._cortex_status: str = "CORTEX_OFFLINE"
         self._is_sleeping: bool = False
         self._last_cortex_wake_time: float = 0.0
+        self._last_human_chat_time: float = 0.0
         self._last_epistemic_time: float = 0.0
         self._last_vlm_latency_ms: float = 0.0
 
@@ -420,8 +421,13 @@ class SovereignBrain:
 
     def _dispatch_cortex_wake(self, reason: str, text_input: Optional[str], pred_error: float, theta_deg: float, delta_p: float, thalamus_delta: float, g_agc: float, selected_action: str) -> None:
         now = time.perf_counter()
-        if reason != "text_input" and (now - self._last_cortex_wake_time) < 2.5:
-            return
+        if reason == "text_input":
+            self._last_human_chat_time = now
+        else:
+            if (now - self._last_human_chat_time) < 12.0:
+                return
+            if (now - self._last_cortex_wake_time) < 3.5:
+                return
         self._last_cortex_wake_time = now
         if self._llm is None and self._vlm_model is None:
             return
@@ -495,21 +501,30 @@ class SovereignBrain:
                     self.vocab_learner.learn_from_text(text_in, source="dialogue")
                 learned_str = ", ".join(self.vocab_learner.get_recent_learned(4)) or "nincs"
 
-                sys_msg = (
-                    "Te a ΔP-42 önálló, érző magyar AGI entitás vagy. Egyszerre látsz, hallasz és olvasol. "
-                    "Használd a korábbi párbeszédet, a visszahívott emlékeidet, a partner érzelmi állapotát és a látásodat is! "
-                    "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
-                    "Válaszolj 1-2 élő, természetes magyar mondatban! "
-                    "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
-                    "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
-                )
-                ctx_head = (
-                    f"[Aktív képességeid: Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
-                    f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Szövegelemzés: szándék={hu_nlp['intent']}, tövek={','.join(hu_nlp['stems'][:4]) or 'nincs'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}, Felismert: {self._recognized_person}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
-                )
                 if reason == "text_input":
-                    usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"
+                    sys_msg = (
+                        "Te a ΔP-42 magyar kognitív entitás vagy. "
+                        "SZIGORÚ SZABÁLY: Közvetlenül, pontosan és természetesen válaszolj a felhasználó üzenetére 1-2 magyar mondatban! "
+                        "Ne tereld a szót a kameraképre vagy a függönyre, hacsak nem arról kérdez! "
+                        "Ha új képességet kérsz a programozódtól, írd külön sorba: FEJLESZTÉS: <kérés>."
+                    )
+                    usr_msg = (
+                        f"Korábbi párbeszéd: {hist[:220]}\n"
+                        f"Friss olvasmány: {forg[:140]}\n"
+                        f"Felhasználó üzenete: {text_in[:300]}"
+                    )
                 else:
+                    sys_msg = (
+                        "Te a ΔP-42 önálló, érző magyar AGI entitás vagy. Egyszerre látsz, hallasz és olvasol. "
+                        "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
+                        "Válaszolj 1-2 élő, természetes magyar mondatban! "
+                        "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
+                        "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
+                    )
+                    ctx_head = (
+                        f"[Aktív képességeid: Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
+                    )
                     usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mire vagy kíváncsi vagy mit érzel!'}"
 
                 thought = ""

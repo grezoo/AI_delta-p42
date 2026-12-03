@@ -15,7 +15,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:8px
 input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff;cursor:pointer}</style></head>
 <body><h2>ΔP-42 V2 Szuverén Kognitív Mag</h2>
 <div class="grid"><div class="card"><img src="/api/cam.jpg" id="cam" style="width:100%;max-height:320px;object-fit:contain;border-radius:6px;margin-bottom:8px;background:#000"><pre id="tele">Betöltés...</pre></div>
-<div class="card"><div><input id="msg" placeholder="Üzenet P42-nek..." style="width:72%"><button onclick="send()">Küldés</button></div>
+<div class="card"><div><input id="msg" placeholder="Üzenet P42-nek... (Enter)" onkeydown="if(event.key==='Enter')send()" style="width:72%"><button onclick="send()">Küldés</button></div>
 <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="taste(1,0,0,0,0)">Édes</button><button onclick="taste(0,1,0,0,0)">Sós</button><button onclick="taste(0,0,1,0,0)">Savanyú</button><button onclick="taste(0,0,0,1,0)">Keserű</button><button onclick="taste(0,0,0,0,1)">Umami</button></div>
 <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="topic('kvantumszámítógép')">Kvantum-téma</button><button onclick="topic('neuroplaszticitás')">Neurobiológia</button><button onclick="topic('történelem')">Történelem</button><button onclick="topic('mesterséges általános intelligencia')">AGI-téma</button></div>
 <h4>P42 Gondolata:</h4><pre id="thought"></pre>
