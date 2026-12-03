@@ -1,0 +1,89 @@
+"""Live HTTP Dashboard for ΔP-42 (http://127.0.0.1:8742)."""
+
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import threading
+from typing import Any, Callable, Dict, Optional
+
+_HTML = """<!doctype html>
+<html lang="hu"><head><meta charset="utf-8"><title>ΔP-42 V2 Live</title>
+<style>body{background:#0b111a;color:#e2e8f0;font-family:system-ui;margin:16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{background:#111a27;padding:12px;border-radius:8px;border:1px solid #1e293b}
+input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff}</style></head>
+<body><h2>ΔP-42 V2 Szuverén Kognitív Mag</h2>
+<div class="grid"><div class="card" id="tele">Betöltés...</div>
+<div class="card"><input id="msg" placeholder="Üzenet P42-nek..." style="width:72%"><button onclick="send()">Küldés</button><pre id="thought"></pre></div></div>
+<script>
+async function poll(){try{const r=await fetch('/api/state');const d=await r.json();
+document.getElementById('tele').innerText=JSON.stringify({tick:d.tick,theta:d.theta_deg,delta_p:d.delta_p,goal:d.active_goal,beta:d.beta_synesthesia,T:d.language_temperature,cortex:d.cortex_status,bus:d.bus_packets,vis:d.visual_percept},null,2);
+document.getElementById('thought').innerText=d.latest_thought||'';}catch(e){}}
+async function send(){const t=document.getElementById('msg').value;if(!t)return;
+await fetch('/api/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
+document.getElementById('msg').value='';}
+setInterval(poll,400);poll();
+</script></body></html>"""
+
+
+class BrainDashboardServer:
+    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None) -> None:
+        self.host = host
+        self.port = int(port)
+        self.on_say = on_say
+        self._lock = threading.RLock()
+        self._state: Dict[str, Any] = {}
+        self._server: Optional[ThreadingHTTPServer] = None
+        self._thread: Optional[threading.Thread] = None
+
+    def update_state(self, state: Dict[str, Any]) -> None:
+        with self._lock:
+            self._state = dict(state)
+
+    def start(self) -> int:
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path == "/api/state":
+                    with parent._lock:
+                        body = json.dumps(parent._state, ensure_ascii=False).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    body = _HTML.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            def do_POST(self) -> None:
+                if self.path == "/api/say":
+                    n = int(self.headers.get("Content-Length", "0"))
+                    data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                    txt = str(data.get("text", "")).strip()
+                    if txt and parent.on_say:
+                        parent.on_say(txt)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        self._server = ThreadingHTTPServer((self.host, self.port), Handler)
+        self.port = int(self._server.server_address[1])
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+        return self.port
+
+    def stop(self) -> None:
+        if self._server:
+            self._server.shutdown()
+            self._server.server_close()

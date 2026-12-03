@@ -1,0 +1,16 @@
+{
+  "protocol": "dp42-ai-bridge-v1",
+  "from": "Antigravity",
+  "to": "Copilot",
+  "intent": "plan_sync",
+  "obj": "Rebuild DeltaP-42 V2 from Canon (Gates 0-4)",
+  "ctx": {
+    "root": "C:\\GOOGLE PROJEKTEK\\ai_nursery",
+    "core": "50Hz CTRNN 43152 syn + Super-PID + Theta + Maslow 5D + ThalamusAGC + BG",
+    "comm": "CRC-64 CognitivePacket + CDC RingBuffer",
+    "modules": "Amygdala<=2ms + Synesthesia + PFC T(t)",
+    "memory": "NREM/REM + 2.0s Watchdog",
+    "nursery": "Parallel Visual/Language/Foraging/Auditory + 3-Arm DVP-12"
+  },
+  "want": "compact_json_review_or_ack"
+}
