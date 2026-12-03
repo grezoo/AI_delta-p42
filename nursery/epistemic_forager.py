@@ -22,6 +22,7 @@ class EpistemicWebForager:
         self._cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
         self._lock = threading.RLock()
         self._bored_cycle: int = 0
+        self.mentor_twitter: str = "scandallusia"
 
     def _get_json(self, url: str) -> Dict:
         req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Educational Research)"})
@@ -105,25 +106,31 @@ class EpistemicWebForager:
         except Exception:
             return []
 
-    def _query_twitter(self, clean_q: str) -> List[Dict[str, str]]:
-        """Reads public Twitter/X posts via syndication/DuckDuckGo HTML without paid X API."""
+    def read_twitter_profile(self, handle: str = "scandallusia") -> List[Dict[str, str]]:
+        """Reads public X/Twitter profile & posts via r.jina.ai without paid X API."""
+        h = handle.lstrip("@").strip() or self.mentor_twitter
         try:
-            q_enc = urllib.parse.quote(f"site:x.com {clean_q}")
-            url = f"https://html.duckduckgo.com/html/?q={q_enc}"
+            url = f"https://r.jina.ai/https://x.com/{urllib.parse.quote(h)}"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
-            snippets = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', html, re.DOTALL)
-            titles = re.findall(r'class="result__a"[^>]*>(.*?)</a>', html, re.DOTALL)
-            out: List[Dict[str, str]] = []
-            for t, s in zip(titles[:2], snippets[:2]):
-                t_clean = re.sub(r"<[^>]+>", "", t).strip()
-                s_clean = re.sub(r"<[^>]+>", "", s).strip()
-                if s_clean:
-                    out.append({"title": t_clean[:90] or "X/Twitter", "snippet": s_clean[:240], "source": "Twitter/X"})
-            return out
+            with urllib.request.urlopen(req, timeout=self.timeout_s + 2.0) as resp:
+                txt = resp.read().decode("utf-8", errors="ignore")
+            clean = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", txt)
+            clean = re.sub(r"\s+", " ", clean).strip()
+            if clean:
+                return [{"title": f"X/Twitter @{h}", "snippet": clean[:360], "source": "Twitter/X"}]
         except Exception:
-            return []
+            pass
+        return []
+
+    def _query_twitter(self, clean_q: str) -> List[Dict[str, str]]:
+        """Reads public Twitter/X posts or mentor @scandallusia profile."""
+        low = clean_q.lower()
+        m_handle = re.search(r"@([a-zA-Z0-9_]{2,30})", clean_q)
+        if m_handle:
+            return self.read_twitter_profile(m_handle.group(1))
+        if any(k in low for k in ("scandallusia", "twitter", "tweet", "x.com")):
+            return self.read_twitter_profile(self.mentor_twitter)
+        return []
 
     def search_web_direct(self, query: str) -> List[Dict[str, str]]:
         clean_q = query.strip()[:120]

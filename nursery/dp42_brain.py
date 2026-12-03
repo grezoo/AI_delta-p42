@@ -377,11 +377,12 @@ class SovereignBrain:
         if not force and (now - self._last_epistemic_time) < 6.0:
             return
         self._last_epistemic_time = now
-        results = (
-            self.epistemic_forager.query_historical_events(topic=query)
-            if any(k in query.lower() for k in ("történ", "esemény", "múlt", "évszám"))
-            else self.epistemic_forager.search_web_direct(query)
-        )
+        if any(k in query.lower() for k in ("twitter", "tweet", "scandallusia", "@")):
+            results = self.epistemic_forager._query_twitter(query) or self.epistemic_forager.search_web_direct(query)
+        elif any(k in query.lower() for k in ("történ", "esemény", "múlt", "évszám")):
+            results = self.epistemic_forager.query_historical_events(topic=query)
+        else:
+            results = self.epistemic_forager.search_web_direct(query)
         summary = " | ".join(f"{r.get('title','')}: {r.get('snippet','')}" for r in results[:2] if r.get("snippet"))
         if not summary:
             summary = f"Nincs találat erre: {query[:80]}"
@@ -488,7 +489,7 @@ class SovereignBrain:
                     "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz a fejlődésedhez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                 )
                 ctx_head = (
-                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X + arXiv kereső]\n"
+                    f"[Aktív képességeid: Látás, Arcfelismerés, Hallás, Akusztikus esemény-felismerés, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
                     f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok a kamerán: {self._faces_count}] [Tanult kifejezések: {learned_str}] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
