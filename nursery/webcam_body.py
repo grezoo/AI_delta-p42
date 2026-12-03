@@ -181,7 +181,11 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
     brain = SovereignBrain(enable_cortex=True, enable_vlm=not no_vlm)
     say_q: "queue.Queue[str]" = queue.Queue(maxsize=16)
     taste_q: "queue.Queue[list]" = queue.Queue(maxsize=8)
-    dash = BrainDashboardServer(on_say=lambda txt: say_q.put_nowait(txt), on_taste=lambda vec: taste_q.put_nowait(vec))
+    dash = BrainDashboardServer(
+        on_say=lambda txt: say_q.put_nowait(txt),
+        on_taste=lambda vec: taste_q.put_nowait(vec),
+        on_topic=lambda top: say_q.put_nowait(f"Új téma indítása: olvass utána a {top} témának, és mondd el a véleményedet!"),
+    )
     port = dash.start()
     print(f"ΔP-42 Live Dashboard: http://127.0.0.1:{port}")
 

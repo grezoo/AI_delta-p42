@@ -17,6 +17,7 @@ input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#
 <div class="grid"><div class="card"><img src="/api/cam.jpg" id="cam" style="width:100%;max-height:320px;object-fit:contain;border-radius:6px;margin-bottom:8px;background:#000"><pre id="tele">Betöltés...</pre></div>
 <div class="card"><div><input id="msg" placeholder="Üzenet P42-nek..." style="width:72%"><button onclick="send()">Küldés</button></div>
 <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="taste(1,0,0,0,0)">Édes</button><button onclick="taste(0,1,0,0,0)">Sós</button><button onclick="taste(0,0,1,0,0)">Savanyú</button><button onclick="taste(0,0,0,1,0)">Keserű</button><button onclick="taste(0,0,0,0,1)">Umami</button></div>
+<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="topic('kvantumszámítógép')">Kvantum-téma</button><button onclick="topic('neuroplaszticitás')">Neurobiológia</button><button onclick="topic('történelem')">Történelem</button><button onclick="topic('mesterséges általános intelligencia')">AGI-téma</button></div>
 <h4>P42 Gondolata:</h4><pre id="thought"></pre>
 <h4>Wikipédia / Felfedezés:</h4><pre id="epi"></pre>
 <h4>P42 FEJLESZTÉS Kérései:</h4><pre id="reqs"></pre></div></div>
@@ -32,16 +33,19 @@ await fetch('/api/say',{method:'POST',headers:{'Content-Type':'application/json'
 document.getElementById('msg').value='';}
 async function taste(sweet,salty,sour,bitter,umami){
 await fetch('/api/taste',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sweet,salty,sour,bitter,umami})});}
+async function topic(name){
+await fetch('/api/topic',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:name})});}
 setInterval(poll,400);poll();
 </script></body></html>"""
 
 
 class BrainDashboardServer:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None, on_taste: Optional[Callable[[list], None]] = None) -> None:
+    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None, on_taste: Optional[Callable[[list], None]] = None, on_topic: Optional[Callable[[str], None]] = None) -> None:
         self.host = host
         self.port = int(port)
         self.on_say = on_say
         self.on_taste = on_taste
+        self.on_topic = on_topic
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
@@ -101,6 +105,16 @@ class BrainDashboardServer:
                     vec = [float(data.get(k, 0.0)) for k in ("sweet", "salty", "sour", "bitter", "umami")]
                     if parent.on_taste:
                         parent.on_taste(vec)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                elif self.path == "/api/topic":
+                    n = int(self.headers.get("Content-Length", "0"))
+                    data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                    t_name = str(data.get("topic", "")).strip()
+                    if t_name and parent.on_topic:
+                        parent.on_topic(t_name)
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
