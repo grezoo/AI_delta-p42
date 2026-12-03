@@ -457,7 +457,7 @@ class SovereignBrain:
                                 text_in = f"Utánaolvastál a(z) '{q_topic}' témának: {ep}. Mondd el 1-2 saját magyar mondatban!"
 
                 with self._lock:
-                    vis = self._visual_percept or "nincs"
+                    vis = self._visual_percept or "első képkocka elemzése folyamatban"
                     forg = self._foraging_summary or "nincs"
                     goal = self._active_goal
                     hist = " | ".join(self._conversation_history[-4:]) or "nincs"
@@ -478,7 +478,7 @@ class SovereignBrain:
                 )
                 ctx_head = (
                     f"[Aktív képességeid: Látás, Hallás, Magyar beszéd, Ízlés, Érzelmi felismerés, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + arXiv kvantum/tudományos kereső]\n"
-                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Látás: {vis[:90]}] [Olvasmány: {forg[:90]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
+                    f"[Partner érzelme: {emo_label} ({emo_val:+.2f})] [Látás: {vis[:180]}] [Olvasmány: {forg[:110]}] [Asszociációk: {assoc_str}] [Visszahívott emlék: {recall_str[:120]}] [Előzmény: {hist[:140]}]"
                 )
                 if reason == "text_input":
                     usr_msg = f"{ctx_head}\nBeszélgetőtársad mondta: {text_in[:240]}"

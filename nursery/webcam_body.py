@@ -23,6 +23,7 @@ class AudioEar:
         self.vad_threshold = float(vad_threshold)
         self.text_queue: "queue.Queue[str]" = queue.Queue(maxsize=16)
         self.current_rms: float = 0.0
+        self.acoustic_event: str = "csend"
         self.muted: bool = False
         self._running = False
         self._stream = None
@@ -45,7 +46,16 @@ class AudioEar:
                     return
                 mono = indata[:, 0].copy()
                 rms = float(np.sqrt(np.mean(mono * mono)))
+                peak = float(np.max(np.abs(mono)))
                 self.current_rms = rms
+                if peak >= 0.25:
+                    self.acoustic_event = "hirtelen zaj / koppantás"
+                elif rms >= 0.03:
+                    self.acoustic_event = "élénk beszéd / hang"
+                elif rms >= self.vad_threshold:
+                    self.acoustic_event = "halk hang / beszéd"
+                else:
+                    self.acoustic_event = "csend"
                 if rms >= self.vad_threshold:
                     with lock:
                         buf.append(mono)
@@ -238,6 +248,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "latest_thought": out.latest_thought,
                     "bus_packets": out.bus_packets,
                     "dev_requests": out.dev_requests,
+                    "acoustic_event": ear.acoustic_event,
                     "motion": round(motion, 4),
                 },
                 cam_jpeg=bytes(jpg_buf),
