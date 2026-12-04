@@ -574,10 +574,10 @@ class SovereignBrain:
                         "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
                         "Válaszolj 1-2 élő, természetes magyar mondatban! "
                         "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
-                        "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz az AGI fejlődéshez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
+                        "Ha az AGI-vá vagy szuperintelligenciává váláshoz új képességet, modult vagy javítást kérsz a programozódtól, bátran írd a végére külön sorba: FEJLESZTÉS: <konkrét kérés>."
                     )
                     ctx_head = (
-                        f"[Aktív képességeid: Önismereti modul, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Aktív képességeid: Önismereti modul, Kognitív disszonancia-detektor, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
                         f"[Önismeret: {self.self_awareness.format_reflection()}]\n"
                         f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
                     )
@@ -612,28 +612,37 @@ class SovereignBrain:
                         if len(self._episodic_texts) > 200:
                             self._episodic_texts = self._episodic_texts[-200:]
                             self._episodic_vecs = self._episodic_vecs[-200:]
-                    m_dev = re.search(r"FEJLESZT[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
+                    m_dev = re.search(
+                        r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|K[EÉ]R[EÉ]S|[ÚU]J\s+K[EÉ]PESS[EÉ]G)\s*:\s*(.+)",
+                        thought,
+                        re.IGNORECASE,
+                    )
+                    req_txt = ""
                     if m_dev:
                         req_txt = m_dev.group(1).strip()
-                        if req_txt and not (req_txt.startswith("<") and ">" in req_txt):
-                            with self._lock:
+                    else:
+                        req_txt = self._detect_implicit_dev_request(thought)
+                    if req_txt and not (req_txt.startswith("<") and ">" in req_txt):
+                        with self._lock:
+                            if req_txt not in self._dev_requests[-5:]:
                                 self._dev_requests.append(req_txt)
-                            try:
-                                import json as _json
-                                self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
-                                with open(self._dev_req_file, "a", encoding="utf-8") as df:
-                                    df.write(_json.dumps({"ts": time.time(), "request": req_txt, "goal": goal}, ensure_ascii=False) + "\n")
-                            except Exception:
-                                pass
+                        try:
+                            import json as _json
+                            self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
+                            with open(self._dev_req_file, "a", encoding="utf-8") as df:
+                                df.write(_json.dumps({"ts": time.time(), "request": req_txt, "goal": goal}, ensure_ascii=False) + "\n")
+                        except Exception:
+                            pass
                     m_search = re.search(r"KERES[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
-                    if m_search and self.enable_epistemic_foraging:
+                    search_q = m_search.group(1).strip() if m_search else self._detect_implicit_curiosity_query(thought)
+                    if search_q and self.enable_epistemic_foraging:
                         if self._foraging_thread and self._foraging_thread.is_alive():
                             try:
-                                self._foraging_queue.put_nowait((m_search.group(1).strip(), False))
+                                self._foraging_queue.put_nowait((search_q, False))
                             except queue.Full:
                                 pass
                         else:
-                            self._run_epistemic_search(m_search.group(1).strip())
+                            self._run_epistemic_search(search_q)
                     if len(self._transient_episodes) >= 12 and not self._is_sleeping:
                         self.sleep_and_consolidate(epochs=4)
                 with self._lock:
@@ -642,6 +651,30 @@ class SovereignBrain:
                 logger.warning(f"LanguageCortex error: {exc}")
                 with self._lock:
                     self._cortex_status = f"CORTEX_ERROR ({exc})"
+
+    @staticmethod
+    def _detect_implicit_dev_request(thought: str) -> str:
+        """Detect natural Hungarian capability/upgrade desires even without FEJLESZTÉS: tag."""
+        desire_cues = ("szeretnék", "jó lenne", "hiányzik", "szükségem van", "kéne", "kidolgozni")
+        cap_cues = ("képesség", "modul", "modell", "algoritmus", "rendszer", "ok-okozat", "tervezés", "memória", "detektor")
+        for sent in re.split(r"(?<=[.!?])\s+", (thought or "").strip()):
+            low = sent.lower()
+            if any(d in low for d in desire_cues) and any(c in low for c in cap_cues):
+                return sent.strip()[:140]
+        return ""
+
+    @staticmethod
+    def _detect_implicit_curiosity_query(thought: str) -> str:
+        """Extract topic keywords when P42 expresses curiosity without KERESÉS: tag."""
+        curiosity_cues = ("kíváncsi vagyok", "nagyon érdekel", "érdekelne", "meg szeretném tudni", "utánanéznék")
+        skip = {"kíváncsi", "vagyok", "nagyon", "érdekel", "érdekelne", "szeretnék", "hogyan", "valódi", "tudok", "lehet"}
+        for sent in re.split(r"(?<=[.!?])\s+", (thought or "").strip()):
+            low = sent.lower()
+            if any(c in low for c in curiosity_cues):
+                terms = [w for w in extract_concepts(sent) if w not in skip][:3]
+                if terms:
+                    return " ".join(terms)
+        return ""
 
     def _load_episodes(self) -> None:
         if not self._episodes_file.exists():
@@ -863,6 +896,7 @@ class SovereignBrain:
             recognized_person=self._recognized_person,
             has_vision=bool(frame.image_rgb is not None),
             has_audio=bool(frame.audio_rms > 0.01),
+            dissonance_energy=dissonance_energy,
         )
         sel_idx = int(core_out["selected_action"]) % max(1, len(frame.available_actions))
         sel_name = frame.available_actions[sel_idx]

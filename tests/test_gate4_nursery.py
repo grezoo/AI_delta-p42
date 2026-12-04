@@ -120,6 +120,26 @@ def test_adaptive_brightness_and_self_awareness():
     assert "Vizuális észlelés" in model["strengths"]
     assert "Önbizalom=" in sa.format_reflection()
 
+    sa.observe_tick(
+        pred_error=0.25,
+        delta_p=0.8,
+        vocab_count=12,
+        concept_count=10,
+        episode_count=6,
+        dissonance_energy=0.85,
+    )
+    assert sa.get_self_model()["dissonance_events"] == 1
+    assert "magas kognitív disszonancia" in sa.format_reflection()
+
+    dev_q = SovereignBrain._detect_implicit_dev_request(
+        "Tudományosan megalapozott ok-okozati modelleket szeretnék kidolgozni az AGI fejlesztéséhez."
+    )
+    assert "ok-okozati" in dev_q
+    cur_q = SovereignBrain._detect_implicit_curiosity_query(
+        "Nagyon érdekel a metakognitív intelligencia működése."
+    )
+    assert "metakognitív" in cur_q
+
     from nursery.epistemic_forager import EpistemicWebForager
 
     forager = EpistemicWebForager()

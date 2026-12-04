@@ -31,6 +31,9 @@ class SelfAwarenessModule:
         self._recognized_person: str = "nincs"
         self._has_vision: bool = False
         self._has_audio: bool = False
+        self._dissonance_energy: float = 0.0
+        self._dissonance_events: int = 0
+        self._dissonance_alert: str = "stabil"
 
     def observe_tick(
         self,
@@ -42,6 +45,7 @@ class SelfAwarenessModule:
         recognized_person: str = "nincs",
         has_vision: bool = False,
         has_audio: bool = False,
+        dissonance_energy: float = 0.0,
     ) -> None:
         self._pred_errors.append(float(max(0.0, pred_error)))
         self._delta_ps.append(float(max(0.0, min(1.0, delta_p))))
@@ -51,6 +55,14 @@ class SelfAwarenessModule:
         self._recognized_person = recognized_person or "nincs"
         self._has_vision = self._has_vision or bool(has_vision)
         self._has_audio = self._has_audio or bool(has_audio)
+        self._dissonance_energy = float(max(0.0, min(1.0, dissonance_energy)))
+        if self._dissonance_energy >= 0.72:
+            self._dissonance_events += 1
+            self._dissonance_alert = "magas kognitív disszonancia (cél-észlelés ütközés)"
+        elif self._dissonance_energy >= 0.45:
+            self._dissonance_alert = "enyhe belső feszültség"
+        else:
+            self._dissonance_alert = "stabil"
 
         mean_err = sum(self._pred_errors) / len(self._pred_errors)
         self._confidence = float(max(0.05, min(0.98, 1.0 - min(0.95, mean_err * 3.0))))
@@ -82,12 +94,16 @@ class SelfAwarenessModule:
             "recognized_person": self._recognized_person,
             "strengths": strengths,
             "growth_gaps": gaps,
+            "dissonance_energy": round(self._dissonance_energy, 3),
+            "dissonance_events": self._dissonance_events,
+            "dissonance_alert": self._dissonance_alert,
         }
 
     def format_reflection(self) -> str:
         m = self.get_self_model()
         return (
             f"Önbizalom={m['confidence']:.2f}, Bizonytalanság={m['uncertainty']:.2f}, "
+            f"Disszonancia={m['dissonance_alert']} ({m['dissonance_energy']:.2f}), "
             f"Szókincs={m['vocab_count']}, Fogalmak={m['concept_count']}, "
             f"Erősség={'+'.join(m['strengths'][:3])}, Fejlődési cél={m['growth_gaps'][0]}"
         )
