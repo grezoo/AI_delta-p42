@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Tuple
+from collections import deque
+from typing import Deque, Tuple
 
 _POS_WORDS = ("köszön", "szuper", "jó", "ügyes", "remek", "kíváncsi", "örül", "szeret", "szép", "érdekes", "brávó")
 _NEG_WORDS = ("szar", "rossz", "hiba", "elbasz", "ideges", "fáj", "szomorú", "unom", "harag", "baj", "lassú")
@@ -28,3 +29,34 @@ def analyze_partner_emotion(text: str) -> Tuple[str, float]:
     else:
         label = "nyugodt"
     return label, round(val, 3)
+
+
+class EmotionTracker:
+    """Advanced EQ tracker: rolling partner mood trend and empathy guidance."""
+
+    def __init__(self, window: int = 12) -> None:
+        self._history: Deque[float] = deque(maxlen=int(window))
+        self._last_label: str = "semleges"
+
+    def update(self, label: str, valence: float) -> str:
+        self._last_label = label or "semleges"
+        self._history.append(float(max(-1.0, min(1.0, valence))))
+        if len(self._history) < 2:
+            return "stabil"
+        diff = self._history[-1] - self._history[0]
+        if diff >= 0.2:
+            return "javuló"
+        if diff <= -0.2:
+            return "romló"
+        return "stabil"
+
+    def format_eq_guidance(self, person_id: str, label: str, valence: float) -> str:
+        trend = self.update(label, valence)
+        if valence <= -0.25:
+            tone = "nyugodt, empatikus és támogató"
+        elif valence >= 0.25:
+            tone = "lelkes, közvetlen és együttműködő"
+        else:
+            tone = "kiegyensúlyozott, figyelmes"
+        p_txt = person_id if person_id and person_id != "nincs" else "partner"
+        return f"EQ({p_txt}): {label} ({valence:+.2f}, trend={trend}) -> hangnem={tone}"

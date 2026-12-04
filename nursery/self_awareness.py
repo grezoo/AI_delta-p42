@@ -34,6 +34,7 @@ class SelfAwarenessModule:
         self._dissonance_energy: float = 0.0
         self._dissonance_events: int = 0
         self._dissonance_alert: str = "stabil"
+        self._causal_links: int = 0
 
     def observe_tick(
         self,
@@ -46,6 +47,7 @@ class SelfAwarenessModule:
         has_vision: bool = False,
         has_audio: bool = False,
         dissonance_energy: float = 0.0,
+        causal_links: int = 0,
     ) -> None:
         self._pred_errors.append(float(max(0.0, pred_error)))
         self._delta_ps.append(float(max(0.0, min(1.0, delta_p))))
@@ -55,6 +57,7 @@ class SelfAwarenessModule:
         self._recognized_person = recognized_person or "nincs"
         self._has_vision = self._has_vision or bool(has_vision)
         self._has_audio = self._has_audio or bool(has_audio)
+        self._causal_links = int(causal_links)
         self._dissonance_energy = float(max(0.0, min(1.0, dissonance_energy)))
         if self._dissonance_energy >= 0.72:
             self._dissonance_events += 1
@@ -83,7 +86,11 @@ class SelfAwarenessModule:
         if self._concept_count < 25:
             gaps.append("fogalmi háló bővítése")
         if not gaps:
-            gaps.append("hosszú távú ok-okozati tervezés")
+            gaps.append(
+                "önellenőrző kritika és autoprompting"
+                if self._causal_links >= 1
+                else "hosszú távú ok-okozati tervezés"
+            )
 
         return {
             "confidence": round(self._confidence, 3),

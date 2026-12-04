@@ -40,6 +40,8 @@ from core import (
 )
 from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
+from modules.emotion_mapper import EmotionTracker
+from nursery.causal_planner import CausalPlanner
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
 from nursery.hu_nlp import analyze_hungarian_text
@@ -151,6 +153,8 @@ class SovereignBrain:
         self.epistemic_forager = EpistemicWebForager()
         self.vocab_learner = VocabLearner()
         self.self_awareness = SelfAwarenessModule()
+        self.causal_planner = CausalPlanner()
+        self.emotion_tracker = EmotionTracker()
 
         self.enable_cortex = bool(enable_cortex)
         self.enable_vlm = bool(enable_vlm)
@@ -430,6 +434,7 @@ class SovereignBrain:
             self._thought_cloud_strength = 1.0
         if results:
             self.vocab_learner.learn_from_text(summary, source="foraging")
+            self.causal_planner.observe_text(summary, topic=query)
             examples = self.epistemic_forager.collect_practical_examples(query, summary)
             with self._lock:
                 self.concept_graph.observe(summary, valence=0.35)
@@ -577,9 +582,11 @@ class SovereignBrain:
                         "Ha az AGI-vá vagy szuperintelligenciává váláshoz új képességet, modult vagy javítást kérsz a programozódtól, bátran írd a végére külön sorba: FEJLESZTÉS: <konkrét kérés>."
                     )
                     ctx_head = (
-                        f"[Aktív képességeid: Önismereti modul, Kognitív disszonancia-detektor, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Aktív képességeid: Önismereti modul, Hosszú távú ok-okozati tervező, Kognitív disszonancia-detektor, Fejlett EQ & érzelmi arc-memória, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
                         f"[Önismeret: {self.self_awareness.format_reflection()}]\n"
-                        f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
+                        f"[Ok-okozati terv: {self.causal_planner.build_plan(goal, self._active_topic, self.self_awareness.get_self_model()['confidence'])}]\n"
+                        f"[{self.emotion_tracker.format_eq_guidance(self._recognized_person, emo_label, emo_val)}]\n"
+                        f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
                     )
                     usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mire vagy kíváncsi vagy mit érzel!'}"
 
@@ -613,7 +620,7 @@ class SovereignBrain:
                             self._episodic_texts = self._episodic_texts[-200:]
                             self._episodic_vecs = self._episodic_vecs[-200:]
                     m_dev = re.search(
-                        r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|K[EÉ]R[EÉ]S|[ÚU]J\s+K[EÉ]PESS[EÉ]G)\s*:\s*(.+)",
+                        r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|K[EÉ]R[EÉ]?S(?:EM)?|K[EÉ]RJ(?:ELMEZ[EÉ]S|ÜK)?|[ÚU]J\s+K[EÉ]PESS[EÉ]G)\s*:\s*(.+)",
                         thought,
                         re.IGNORECASE,
                     )
@@ -655,7 +662,7 @@ class SovereignBrain:
     @staticmethod
     def _detect_implicit_dev_request(thought: str) -> str:
         """Detect natural Hungarian capability/upgrade desires even without FEJLESZTÉS: tag."""
-        desire_cues = ("szeretnék", "jó lenne", "hiányzik", "szükségem van", "kéne", "kidolgozni")
+        desire_cues = ("szeretnék", "jó lenne", "hiányzik", "szükségem van", "kéne", "kidolgozni", "kérek")
         cap_cues = ("képesség", "modul", "modell", "algoritmus", "rendszer", "ok-okozat", "tervezés", "memória", "detektor")
         for sent in re.split(r"(?<=[.!?])\s+", (thought or "").strip()):
             low = sent.lower()
@@ -897,6 +904,7 @@ class SovereignBrain:
             has_vision=bool(frame.image_rgb is not None),
             has_audio=bool(frame.audio_rms > 0.01),
             dissonance_energy=dissonance_energy,
+            causal_links=self.causal_planner.stats()["causal_links"],
         )
         sel_idx = int(core_out["selected_action"]) % max(1, len(frame.available_actions))
         sel_name = frame.available_actions[sel_idx]

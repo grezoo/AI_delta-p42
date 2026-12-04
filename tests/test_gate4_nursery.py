@@ -140,6 +140,34 @@ def test_adaptive_brightness_and_self_awareness():
     )
     assert "metakognitív" in cur_q
 
+    from pathlib import Path
+
+    from modules.emotion_mapper import EmotionTracker
+    from nursery.causal_planner import CausalPlanner
+    from nursery.face_memory import FaceMemory
+
+    cp = CausalPlanner()
+    added = cp.observe_text(
+        "A rekurzív önfejlesztés lehetővé teszi az AGI gyorsabb tanulását, mert javítja a saját modelljét.",
+        topic="AGI",
+    )
+    assert added >= 1
+    plan = cp.build_plan("RESEARCH", topic="AGI", confidence=0.72)
+    assert "1) Ok:" in plan and "láncok=1" in plan
+
+    eq = EmotionTracker()
+    g_eq = eq.format_eq_guidance("Személy#1", "lelkes/örömteli", 0.5)
+    assert "EQ(Személy#1)" in g_eq and "hangnem=" in g_eq
+
+    fm = FaceMemory(faces_path=Path(__file__).resolve().parent / "_tmp_faces.pt")
+    try:
+        fm.record_emotion("Személy#1 (0.95)", "lelkes/örömteli")
+        assert fm.get_person_emotion("Személy#1 (0.95)") == "lelkes/örömteli"
+    finally:
+        if fm.faces_path.exists():
+            fm.faces_path.unlink()
+    assert "modult" in SovereignBrain._detect_implicit_dev_request("Egy olyan modult kérek a tervezéshez.")
+
     from nursery.epistemic_forager import EpistemicWebForager
 
     forager = EpistemicWebForager()

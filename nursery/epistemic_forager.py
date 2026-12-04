@@ -275,24 +275,29 @@ class EpistemicWebForager:
         return f"Forrás: {source or 'Web'} | Megbízhatóság: {level}"
 
     def query_historical_events(self, month: int | None = None, day: int | None = None, topic: str = "") -> List[Dict[str, str]]:
-        """P42 self-evolution module: Historical Events knowledge lookup (Zero SQL)."""
+        """P42 self-evolution module: accurate Historical Events lookup (Zero SQL)."""
         if topic.strip():
-            return self.search_web_direct(f"{topic.strip()} történelem esemény")
+            hits = self.search_web_direct(f"{topic.strip()} történelem évszám esemény")
+            if hits:
+                return hits[:4]
         now_lt = time.localtime()
         m = month or now_lt.tm_mon
         d = day or now_lt.tm_mday
         try:
             url = f"https://api.wikimedia.org/feed/v1/wikipedia/hu/onthisday/events/{m:02d}/{d:02d}"
             data = self._get_json(url)
-            events = data.get("events", [])[:3]
+            events = sorted(
+                [ev for ev in data.get("events", []) if ev.get("text")],
+                key=lambda ev: int(ev.get("year") or 0),
+                reverse=True,
+            )[:4]
             return [
                 {
-                    "title": f"{ev.get('year', '')}: {(ev.get('text', '') or '')[:60]}",
-                    "snippet": (ev.get("text", "") or "")[:240],
+                    "title": f"{m:02d}.{d:02d}. ({ev.get('year', '?')}): {(ev.get('text', '') or '')[:60]}",
+                    "snippet": f"[{ev.get('year', '?')}] {(ev.get('text', '') or '')[:240]}",
                     "source": "Wiki-OnThisDay-HU",
                 }
                 for ev in events
-                if ev.get("text")
             ]
         except Exception:
             return self.search_web_direct("világtörténelem fontos események")
