@@ -409,11 +409,17 @@ class SovereignBrain:
             self._thought_cloud_strength = 1.0
         if results:
             self.vocab_learner.learn_from_text(summary, source="foraging")
+            examples = self.epistemic_forager.collect_practical_examples(query, summary)
             with self._lock:
                 self.concept_graph.observe(summary, valence=0.35)
+                for ex in examples:
+                    self.concept_graph.observe(ex, valence=0.25)
+                    self._episodic_texts.append(f"Gyakorlati példa: {ex[:150]}")
                 self._epistemic_reward_pulse = 1.0
                 self._episodic_texts.append(f"Olvasmány: {summary[:160]}")
                 self._episodic_vecs.append(k_vec.copy())
+                for _ in examples:
+                    self._episodic_vecs.append(k_vec.copy())
                 if len(self._episodic_texts) > 200:
                     self._episodic_texts = self._episodic_texts[-200:]
                     self._episodic_vecs = self._episodic_vecs[-200:]
@@ -550,7 +556,7 @@ class SovereignBrain:
                         "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz az AGI fejlődéshez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                     )
                     ctx_head = (
-                        f"[Aktív képességeid: Önismereti modul, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Aktív képességeid: Önismereti modul, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
                         f"[Önismeret: {self.self_awareness.format_reflection()}]\n"
                         f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
                     )

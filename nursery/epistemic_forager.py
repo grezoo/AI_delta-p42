@@ -261,3 +261,24 @@ class EpistemicWebForager:
             ]
         except Exception:
             return self.search_web_direct("világtörténelem fontos események")
+
+    def collect_practical_examples(self, topic: str = "", source_text: str = "") -> List[str]:
+        """P42 self-evolution module: extract actionable practical examples from read text."""
+        cues = (
+            "például", "gyakorlat", "módszer", "folyamat", "iteratív", "scrum",
+            "kanban", "teszt", "alkalmaz", "lépés", "tervez", "example", "practice",
+        )
+        examples: List[str] = []
+        if source_text:
+            for sent in re.split(r"(?<=[.!?])\s+", source_text.strip()):
+                s_clean = sent.strip()
+                if len(s_clean) >= 24 and any(c in s_clean.lower() for c in cues):
+                    examples.append(s_clean[:180])
+                    if len(examples) >= 2:
+                        break
+        if not examples and topic and not topic.startswith(("http://", "https://")):
+            for item in self.search_web_direct(f"{topic} gyakorlati példa")[:2]:
+                snip = (item.get("snippet") or "").strip()
+                if snip:
+                    examples.append(f"{item.get('title', topic)}: {snip[:150]}")
+        return examples

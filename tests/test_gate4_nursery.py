@@ -119,3 +119,12 @@ def test_adaptive_brightness_and_self_awareness():
     assert 0.5 < model["confidence"] <= 0.98
     assert "Vizuális észlelés" in model["strengths"]
     assert "Önbizalom=" in sa.format_reflection()
+
+    from nursery.epistemic_forager import EpistemicWebForager
+
+    forager = EpistemicWebForager()
+    exs = forager.collect_practical_examples(
+        "agilis",
+        "Az agilis szoftverfejlesztés iteratív módszer, például rövid sprintekkel és folyamatos teszteléssel.",
+    )
+    assert len(exs) >= 1 and "iteratív" in exs[0]
