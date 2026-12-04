@@ -176,7 +176,7 @@ class SovereignBrain:
         self._explore_gain: float = 1.0
         self._faces_count: int = 0
         self._recognized_person: str = "nincs"
-        self._active_topic: str = ""
+        self._active_topic: str = "AGI és Szuperintelligencia"
         self._last_face_saved_at: float = 0.0
 
         # Internal state
@@ -365,10 +365,25 @@ class SovereignBrain:
                 if not force and (now - self._last_epistemic_time) < 12.0:
                     continue
                 self._last_epistemic_time = now
-                feed = self.epistemic_forager.browse_trending_when_bored()
+                with self._lock:
+                    rec_p = self._recognized_person
+                    aud_p = self._auditory_percept
+                    vis_p = self._visual_percept
+                skip_w = {"kamera", "látható", "szoba", "fehér", "piros", "sötétkék", "fekete", "szürke", "kép", "elemzés", "folyamatban", "nincs"}
+                sensory_hints: List[str] = []
+                if rec_p and rec_p != "nincs":
+                    sensory_hints.append(rec_p)
+                for src_txt in (aud_p, vis_p):
+                    for c in extract_concepts(src_txt):
+                        if c not in skip_w and c not in sensory_hints:
+                            sensory_hints.append(c)
+                            if len(sensory_hints) >= 3:
+                                break
+                feed = self.epistemic_forager.browse_trending_when_bored(sensory_hints=sensory_hints)
                 if feed:
                     top = feed[0]
-                    s = f"[{top['source']}] {top['title']} — {top['snippet'][:140]}"
+                    cred = self.epistemic_forager.assess_source_credibility(top.get("source", "Web"))
+                    s = f"[{top['source']}] {top['title']} — {top['snippet'][:140]} ({cred})"
                     self.concept_graph.observe(s, valence=0.15)
                     k_vec = embed_48d(s)
                     with self._lock:
@@ -399,6 +414,12 @@ class SovereignBrain:
         else:
             results = self.epistemic_forager.search_web_direct(query)
         summary = " | ".join(f"{r.get('title','')}: {r.get('snippet','')}" for r in results[:2] if r.get("snippet"))
+        if results:
+            cred = self.epistemic_forager.assess_source_credibility(
+                results[0].get("source", "Web"),
+                query.strip() if query.strip().startswith(("http://", "https://")) else "",
+            )
+            summary = f"{summary[:520]} ({cred})"
         if not summary:
             summary = f"Nincs találat erre: {query[:80]}"
         k_vec = embed_48d(summary)
@@ -556,7 +577,7 @@ class SovereignBrain:
                         "Ha a programozódtól / orvosodtól új képességet vagy kódmódosítást kérsz az AGI fejlődéshez, írd külön sorba: FEJLESZTÉS: <konkrét kérés>."
                     )
                     ctx_head = (
-                        f"[Aktív képességeid: Önismereti modul, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Aktív képességeid: Önismereti modul, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
                         f"[Önismeret: {self.self_awareness.format_reflection()}]\n"
                         f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Partner érzelme: {emo_label} ({emo_val:+.2f})] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
                     )

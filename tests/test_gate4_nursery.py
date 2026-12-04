@@ -128,3 +128,13 @@ def test_adaptive_brightness_and_self_awareness():
         "Az agilis szoftverfejlesztés iteratív módszer, például rövid sprintekkel és folyamatos teszteléssel.",
     )
     assert len(exs) >= 1 and "iteratív" in exs[0]
+
+    assert "magas" in forager.assess_source_credibility("arXiv")
+    assert "közösségi" in forager.assess_source_credibility("X/@scandallusia")
+
+    called_queries = []
+    forager.search_web_direct = lambda q: called_queries.append(q) or [{"title": f"Res:{q}", "snippet": "info", "source": "Test"}]
+    res_sens = forager.browse_trending_when_bored(sensory_hints=["macska"])
+    assert res_sens and called_queries[0] == "macska"
+    res_agi = forager.browse_trending_when_bored(sensory_hints=["macska"])
+    assert res_agi and called_queries[1] in forager._agi_topics

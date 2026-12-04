@@ -8,7 +8,7 @@ import json
 import re
 import threading
 import time
-from typing import Deque, Dict, List, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -19,10 +19,21 @@ class EpistemicWebForager:
         self.timeout_s = float(timeout_s)
         self.cache_ttl_s = float(cache_ttl_s)
         self._seen_titles: Deque[str] = deque(maxlen=40)
+        self._seen_sensory: Deque[str] = deque(maxlen=40)
         self._cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
         self._lock = threading.RLock()
         self._bored_cycle: int = 0
         self.mentor_twitter: str = "scandallusia"
+        self._agi_topics: Tuple[str, ...] = (
+            "Mesterséges általános intelligencia",
+            "Szuperintelligencia",
+            "Önfejlesztő mesterséges intelligencia",
+            "Kognitív architektúra",
+            "Metakogníció",
+            "Megerősítéses tanulás",
+            "Artificial general intelligence",
+            "Recursive self-improvement",
+        )
 
     def _get_json(self, url: str) -> Dict:
         req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Educational Research)"})
@@ -220,24 +231,48 @@ class EpistemicWebForager:
                 self._cache[clean_q.lower()] = (now, results[:6])
         return results[:6]
 
-    def browse_trending_when_bored(self) -> List[Dict[str, str]]:
+    def browse_trending_when_bored(self, sensory_hints: Optional[List[str]] = None) -> List[Dict[str, str]]:
+        """Priority 1: search what P42 currently sees/hears; Priority 2: AGI & Superintelligence."""
+        if sensory_hints:
+            for hint in sensory_hints:
+                clean_h = (hint or "").strip()
+                if len(clean_h) >= 3 and clean_h.lower() not in self._seen_sensory:
+                    self._seen_sensory.append(clean_h.lower())
+                    hits = self.search_web_direct(clean_h)
+                    for item in hits:
+                        if item.get("title") not in self._seen_titles:
+                            self._seen_titles.append(item["title"])
+                            return [item]
+
         self._bored_cycle += 1
-        if self._bored_cycle % 2 == 0:
-            ax = self._query_arxiv("cat:cs.AI+OR+cat:quant-ph")
+        if self._bored_cycle % 3 == 0:
+            ax = self._query_arxiv("cat:cs.AI")
             for item in ax:
                 if item["title"] not in self._seen_titles:
                     self._seen_titles.append(item["title"])
                     return [item]
-        try:
-            data = self._get_json("https://hu.wikipedia.org/api/rest_v1/page/random/summary")
-            title = data.get("title", "")
-            extract = data.get("extract", "")
-            if title and title not in self._seen_titles and extract:
-                self._seen_titles.append(title)
-                return [{"title": title, "snippet": extract[:240], "source": "Wikipedia Random"}]
-        except Exception:
-            pass
+
+        topic = self._agi_topics[(self._bored_cycle - 1) % len(self._agi_topics)]
+        for item in self.search_web_direct(topic):
+            if item.get("title") not in self._seen_titles:
+                self._seen_titles.append(item["title"])
+                return [item]
         return []
+
+    @staticmethod
+    def assess_source_credibility(source: str, url: str = "") -> str:
+        """P42 self-evolution module: report exact source and reliability level."""
+        src_low = (source or "").lower()
+        if "arxiv" in src_low:
+            level = "magas (tudományos preprint)"
+        elif "wiki" in src_low:
+            level = "közepes-magas (enciklopédia)"
+        elif "youtube" in src_low or "x/@" in src_low or "twitter" in src_low:
+            level = "alacsony-közepes (közösségi média)"
+        else:
+            dom = urllib.parse.urlparse(url).netloc if url else ""
+            level = f"közepes ({dom or 'web'}, ellenőrizendő)"
+        return f"Forrás: {source or 'Web'} | Megbízhatóság: {level}"
 
     def query_historical_events(self, month: int | None = None, day: int | None = None, topic: str = "") -> List[Dict[str, str]]:
         """P42 self-evolution module: Historical Events knowledge lookup (Zero SQL)."""
