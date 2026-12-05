@@ -447,6 +447,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                         "inference_trace": getattr(brain, "_last_inference_trace", {}),
                     },
                     "curriculum": CurriculumGradebook().summary(),
+                    "homeostasis": brain.homeostasis.snapshot() if hasattr(brain, "homeostasis") else {},
                     "safety_blocked": brain.amygdala_gate.is_blocked() if hasattr(brain, "amygdala_gate") else False,
                     "hybrid_memory": {
                         "semantic": brain.semantic_store.count() if hasattr(brain, "semantic_store") else 0,

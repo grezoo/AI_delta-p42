@@ -53,6 +53,7 @@ from nursery.browser_agent import BrowserAgent
 from nursery.causal_planner import CausalPlanner
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts, is_valid_topic
 from nursery.decision_weights import DEFAULT_WEIGHTS_FILE, DecisionWeightEngine
+from nursery.homeostasis import HomeostasisBudget
 from nursery.epistemic_forager import EpistemicWebForager
 from nursery.hu_nlp import analyze_hungarian_text
 from nursery.hybrid_memory import HybridMemorySystem
@@ -226,6 +227,7 @@ class SovereignBrain:
         self.emotion_tracker = EmotionTracker()
         self.working_memory = WorkingMemoryStack(default_topic="AGI és Szuperintelligencia", resume_idle_s=10.0)
         self.gpu_arbiter = GPUArbiter()
+        self.homeostasis = HomeostasisBudget()
 
         # Phase 4 AGI Modules: Safety, Hybrid Memory, Skill Sandbox, Self-Reflection & Identity
         self.safety_guard = SafetyGuard()
@@ -776,6 +778,7 @@ class SovereignBrain:
                         else f"ok({'promoted' if rec_m.promoted else 'invoked'}): {rec_m.skill_id}"
                     )
             if promoted_now:
+                self.homeostasis.reward(10.0, f"skill_promoted:{rec_m.skill_id}")
                 self._publish_packet("SkillRegistry", "PFC", prom_msg, vec_48d=vec, salience=0.90)
                 self.identity_tracker.record_reflection(
                     pivoted=True,
@@ -1261,6 +1264,10 @@ class SovereignBrain:
                 maslow_v = req["maslow_v"]
                 reason = req["reason"]
                 text_in = req.get("text_input") or ""
+                if reason == "text_input":
+                    self.homeostasis.reward(4.0, "human_interaction")
+                else:
+                    self.homeostasis.spend(1.5, reason)
                 temp_t = self.pfc.compute_language_temperature(maslow_v)
 
                 extra_reading = ""
