@@ -110,9 +110,15 @@ class KeyResolver:
         return None
 
 
-def _post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str], timeout_s: float = 8.0) -> Dict[str, Any]:
+def _post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str], timeout_s: float = 12.0) -> Dict[str, Any]:
     body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers}, method="POST")
+    merged_headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "DeltaP42-DevAdvisor/2.0",
+        **headers,
+    }
+    req = urllib.request.Request(url, data=body, headers=merged_headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         return json.loads(resp.read(262_144).decode("utf-8"))
 
@@ -126,19 +132,19 @@ class GeminiAdvisor:
     def is_available(self) -> bool:
         return bool(KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY")))
 
-    def ask(self, prompt: str, timeout_s: float = 8.0) -> AdvisorResponse:
+    def ask(self, prompt: str, timeout_s: float = 12.0) -> AdvisorResponse:
         key = KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY"))
         if not key:
             return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         try:
             data = _post_json(
                 url,
                 {
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"maxOutputTokens": 600, "temperature": 0.2},
+                    "generationConfig": {"maxOutputTokens": 900, "temperature": 0.2},
                 },
-                headers={},
+                headers={"x-goog-api-key": key},
                 timeout_s=timeout_s,
             )
             cands = data.get("candidates", [])
@@ -151,32 +157,37 @@ class GeminiAdvisor:
 class GroqAdvisor:
     name = "groq"
 
-    def __init__(self, model: str = "llama-3.3-70b-versatile") -> None:
+    def __init__(self, model: str = "openai/gpt-oss-120b") -> None:
         self.model = model
 
     def is_available(self) -> bool:
         return bool(KeyResolver.resolve(("GROQ_API_KEY",)))
 
-    def ask(self, prompt: str, timeout_s: float = 8.0) -> AdvisorResponse:
+    def ask(self, prompt: str, timeout_s: float = 12.0) -> AdvisorResponse:
         key = KeyResolver.resolve(("GROQ_API_KEY",))
         if not key:
             return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
-        try:
-            data = _post_json(
-                "https://api.groq.com/openai/v1/chat/completions",
-                {
-                    "model": self.model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": 600,
-                    "temperature": 0.2,
-                },
-                headers={"Authorization": f"Bearer {key}"},
-                timeout_s=timeout_s,
-            )
-            txt = data["choices"][0]["message"]["content"]
-            return AdvisorResponse(ok=bool(txt), provider=self.name, purpose="learning", summary=txt[:1600])
-        except Exception as exc:
-            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=str(exc)[:140])
+        last_err = ""
+        for mdl in (self.model, "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+            try:
+                data = _post_json(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    {
+                        "model": mdl,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 1100,
+                        "temperature": 0.2,
+                    },
+                    headers={"Authorization": f"Bearer {key}"},
+                    timeout_s=timeout_s,
+                )
+                msg = data["choices"][0]["message"]
+                txt = (msg.get("content") or msg.get("reasoning") or "").strip()
+                if txt:
+                    return AdvisorResponse(ok=True, provider=self.name, purpose="learning", summary=txt[:1600])
+            except Exception as exc:
+                last_err = str(exc)[:140]
+        return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=last_err or "empty_response")
 
 
 class GrokAdvisor:
