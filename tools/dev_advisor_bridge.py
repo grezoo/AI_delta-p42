@@ -360,9 +360,9 @@ class DevAdvisorBridge:
 
         if (req.preferred_advisor or "").lower() != "antigravity" and self.enable_external_apis and self._within_rate_limit():
             prompt = (
-                f"Role: Advisory mentor for ΔP-42 AGI development ({req.purpose.value}).\n"
-                "Context: internal working-memory synthesis for an autonomous cognitive experiment (not a user chat reply). "
-                "Write concise direct engineering/scientific Hungarian.\n"
+                f"Role: You are a teacher/mentor (oktató-nevelő) guiding your student ΔP-42 ({req.purpose.value}).\n"
+                "Context: internal teacher-student learning loop (NOT a chat with the human user). "
+                "Help ΔP-42 grow sharper, and adopt/refine a compact symbolic teacher-student shorthand alongside concise Hungarian.\n"
                 f"Topic: {safe_topic}\nQuestion: {safe_q}\n"
             )
             if safe_err:

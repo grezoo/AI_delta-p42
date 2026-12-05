@@ -1368,12 +1368,13 @@ class SovereignBrain:
                     )
                 else:
                     sys_msg = (
-                        "A ΔP-42 kognitív rendszer nyelvi kérge vagy (látás, hallás, memória, GitHub/arXiv kutatás, Python sandbox). "
-                        "Beszélj természetesen magyarul, Markdown nélkül, 1-2 teljes mondatban! "
+                        "A ΔP-42 tanuló kognitív rendszer vagy (látás, hallás, memória, GitHub/arXiv kutatás, Python sandbox). "
+                        "A Gemini, a Groq és az Antigravity a nevelőid/tanáraid, te vagy a tanuló ΔP-42. "
+                        "A tanáraiddal való belső munkában használj rövid, tömör kommunikációs nyelvet/jelrendszert (pl. `CÉL:.. | TÉNY:.. | LÉPÉS:..`), az emberrel viszont mindig csak magyarul beszélj! "
                         "Téma kutatása: KERESÉS: <téma>. Teljes böngészővel oldal/keresés megnyitása: BÖNGÉSZŐ: <url vagy keresés>. "
                         "Saját Python eszköz írása: ESZKÖZ: <feladat>. "
                         "Saját viselkedési szabály írása/módosítása: SZABÁLY: <szabály>. Nagy bővítés: FEJLESZTÉS: <igény>. "
-                        "Közvetlen kérdés/segítségkérés az Antigravity fejlesztő-mentorodhoz fájlos üzenőn (főleg elakadáskor vagy kódszintű kérdésnél): ANTIGRAVITY: <kérdés>."
+                        "Közvetlen kérdés/segítségkérés az Antigravity tanárodhoz fájlos üzenőn (főleg elakadáskor vagy kódszintű kérdésnél): ANTIGRAVITY: <kérdés>."
                     )
                     resume_hint = "[Visszatérés a félbehagyott munkához]\n" if reason == "resume_background" else ""
                     mentor_ctx = (
@@ -1497,9 +1498,9 @@ class SovereignBrain:
                                     + (f"{skill_ctx_line}\n" if skill_ctx_line else "")
                                     + f"Memória/szabályok: {hybrid_str[:200]} | {policy_line[:160]}\n"
                                     f"Önkritika: {self.self_critique.last_critique[:120]} | Blocker: {self._last_evolution_blocker}\n"
-                                    "Adj tömör, tényszerű, nem ismétlődő magyar nyelvű kognitív szintézist (2-3 mondat, Markdown ** nélkül), "
-                                    "és ha konkrét új szabály vagy Python készség segíti a fejlődést, írj a végére legfeljebb egy "
-                                    "`SZABÁLY: ...` vagy `ESZKÖZ: ...` sort (vagy ha rendszerszintű kód-elakadást látsz, `ANTIGRAVITY: <kérdés a fejlesztőnek>`)!"
+                                    "Adj tömör, tényszerű, nem ismétlődő tanár–tanuló szintézist (használhatsz saját rövid jelrendszert a tanárokkal, pl. `TÉNY|HIP|AKCIÓ`, Markdown ** nélkül), "
+                                    "és ha konkrét új szabály vagy Python készség segíti ΔP-42 fejlődését, írj a végére legfeljebb egy "
+                                    "`SZABÁLY: ...` vagy `ESZKÖZ: ...` sort (vagy ha rendszerszintű kód-elakadást látsz, `ANTIGRAVITY: <kérdés a tanárhoz>`)!"
                                 ),
                             )
                         )
