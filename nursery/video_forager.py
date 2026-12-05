@@ -215,6 +215,12 @@ class VideoForager:
         """Use Gemini Vision if available to describe what happens in the video keyframe."""
         import os
         api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+        if not api_key:
+            try:
+                from tools.dev_advisor_bridge import KeyResolver
+                api_key = KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+            except Exception:
+                api_key = ""
         if not api_key or not jpeg_bytes:
             return ""
         try:
@@ -222,7 +228,7 @@ class VideoForager:
             from google.genai import types
             client = genai.Client(api_key=api_key)
             resp = client.models.generate_content(
-                model="gemini-2.5-flash",
+                model="gemini-3.5-flash-lite",
                 contents=[
                     types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg"),
                     "Mit látsz ezen a videó-jelenetképen? Írd le 1 rövid magyar mondatban, mit csinálnak az emberek vagy mire használják a tárgyakat.",
