@@ -96,6 +96,21 @@ def run(context: dict) -> dict:
 '''
 
     def _generate_candidate(self, goal: str, skill_id: str, error_feedback: str = "") -> str:
+        if error_feedback and self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
+            try:
+                resp = self.dev_advisor.ask_for_learning(
+                    topic=f"Python skill javítás ({goal[:70]}): írj csak tiszta `SKILL_META` + `def run(context: dict) -> dict` Python kódot stdlib modulokkal",
+                    error_context=error_feedback,
+                    purpose="skill_review",
+                )
+                raw_adv = (getattr(resp, "code_suggestion", "") or getattr(resp, "summary", "")) if resp else ""
+                if raw_adv:
+                    code = self._extract_python_block(raw_adv)
+                    if "def run" in code:
+                        return code
+            except Exception:
+                pass
+
         if self.cortex_generate_fn is not None:
             prompt = (
                 "FELADAT: Írj egy TÖMÖR (max 28 sor), tiszta Python készség-modult.\n"
@@ -114,21 +129,6 @@ def run(context: dict) -> dict:
                 code = self._extract_python_block(raw)
                 if "def run" in code:
                     return code
-            except Exception:
-                pass
-
-        if error_feedback and self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
-            try:
-                resp = self.dev_advisor.ask_for_learning(
-                    topic=f"Python skill javítás: {goal}",
-                    error_context=error_feedback,
-                    purpose="skill_review",
-                )
-                raw_adv = getattr(resp, "code_suggestion", "") or getattr(resp, "summary", "") if resp else ""
-                if raw_adv:
-                    code = self._extract_python_block(raw_adv)
-                    if "def run" in code:
-                        return code
             except Exception:
                 pass
 

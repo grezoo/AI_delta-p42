@@ -184,7 +184,7 @@ class ResearchMissionEngine:
                 if len(clean) >= 50 and clean not in m.solutions:
                     m.solutions.append(clean)
                     m.steps_done += 1
-                if (skill_verified or not m.skill_goal or len(m.solutions) >= 2) and len(m.solutions) >= 1:
+                if (skill_verified or not m.skill_goal) and len(m.solutions) >= 1:
                     m.phase = "COMPLETED"
         self.save()
         return m
