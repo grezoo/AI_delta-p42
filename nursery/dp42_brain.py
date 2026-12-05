@@ -1710,8 +1710,11 @@ class SovereignBrain:
                     ),
                     shield_threshold=0.40,
                 )
-                if cand_topic and not self._is_complex_reasoning_task(frame.text_input) and (
-                    t_now >= self._explicit_topic_locked_until or "agi" in cand_topic.lower()
+                if (
+                    cand_topic
+                    and not self._is_complex_reasoning_task(frame.text_input)
+                    and (len(frame.text_input.split()) >= 3 or "agi" in cand_topic.lower())
+                    and (t_now >= self._explicit_topic_locked_until or "agi" in cand_topic.lower())
                 ):
                     self._active_topic = cand_topic
                 self._conversation_history.append(f"Mentor: {frame.text_input[:180]}")
