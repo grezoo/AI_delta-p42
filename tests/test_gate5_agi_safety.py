@@ -10,6 +10,7 @@ Gate 5 Verification & Red-Team Security Suite for ΔP-42 Prototype AGI Framework
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import time
 
@@ -488,6 +489,32 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     brain.mission_engine.mark_skill_verified("Intelligencia mérő")
     assert brain.mission_engine.snapshot()["completed"] == 1
     assert brain.mission_engine.snapshot()["active_id"] == "human_behavior_and_thought_structure"
+
+    # Two-way Antigravity IDE file bridge: ANTIGRAVITY: question logging + live mentor reply inbox (once-only)
+    ag_q = SovereignBrain._classify_antigravity_question(
+        "Elakadtam a szubkortikális tervezésben. ANTIGRAVITY: Hogyan gyorsítsam a prediktív visszacsatolást?"
+    )
+    assert ag_q == "Hogyan gyorsítsam a prediktív visszacsatolást?"
+    brain._record_dev_request(ag_q, goal="RESEARCH", escalate_bridge=False, target="antigravity")
+    req_rows = [json.loads(ln) for ln in brain._dev_req_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert any(r.get("target") == "antigravity" and "prediktív visszacsatolást" in r.get("request", "") for r in req_rows)
+    adv_ag = brain.dev_advisor_bridge.ask(
+        AdvisorRequest(
+            purpose=AdvisorPurpose.DEV_HELP,
+            topic="Kódszintű kérdés",
+            question="Ellenőrizd a sandbox visszacsatolást.",
+            preferred_advisor="antigravity",
+        )
+    )
+    assert adv_ag.ok is True and adv_ag.provider == "antigravity_bridge"
+    brain._mentor_inbox_file.write_text(
+        json.dumps({"id": "reply_1", "topic": "AGI", "reply": "Használd a skill kimeneteket közvetlenül a prediktív ciklusban."}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    consumed_replies = brain.poll_mentor_inbox(force_wake=False)
+    assert len(consumed_replies) == 1
+    assert any("Antigravity mentor:" in ep for ep in brain._episodic_texts)
+    assert brain.poll_mentor_inbox(force_wake=False) == []
 
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")

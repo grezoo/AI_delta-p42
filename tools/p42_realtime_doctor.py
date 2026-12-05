@@ -54,8 +54,13 @@ def main() -> None:
         if cur_count > initial_count:
             lines = open(REQ_FILE, "r", encoding="utf-8", errors="ignore").read().splitlines()
             new_reqs = [json.loads(l) for l in lines[initial_count:] if l.strip()]
-            print("NEW_FEJLESZTÉS_DETECTED:", json.dumps(new_reqs, ensure_ascii=False))
-            break
+            initial_count = cur_count
+            ag_qs = [r for r in new_reqs if r.get("target") == "antigravity"]
+            if ag_qs:
+                print("NEW_ANTIGRAVITY_QUESTION:", json.dumps(ag_qs, ensure_ascii=False))
+            other_reqs = [r for r in new_reqs if r.get("target") != "antigravity"]
+            if other_reqs:
+                print("NEW_FEJLESZTÉS_DETECTED:", json.dumps(other_reqs, ensure_ascii=False))
 
         try:
             st = get_state()

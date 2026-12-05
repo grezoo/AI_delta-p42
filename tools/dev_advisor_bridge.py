@@ -358,7 +358,7 @@ class DevAdvisorBridge:
                     cached=True,
                 )
 
-        if self.enable_external_apis and self._within_rate_limit():
+        if (req.preferred_advisor or "").lower() != "antigravity" and self.enable_external_apis and self._within_rate_limit():
             prompt = (
                 f"Role: Advisory mentor for ΔP-42 AGI development ({req.purpose.value}).\n"
                 "Context: internal working-memory synthesis for an autonomous cognitive experiment (not a user chat reply). "

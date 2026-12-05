@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+import hashlib
 import json
 import logging
 import os
@@ -319,6 +320,11 @@ class SovereignBrain:
         self._episodes_file = eff_mem_dir / "dp42_episodes_hot.pt"
         self._dev_requests: Deque[str] = deque(maxlen=20)
         self._dev_req_file = eff_bridge_log
+        self._mentor_inbox_file = eff_bridge_log.parent / "p42_antigravity_replies.jsonl"
+        self._mentor_seen_file = eff_mem_dir / "antigravity_inbox_seen.json"
+        self._mentor_seen_ids: set[str] = self._load_mentor_seen_ids()
+        self._last_mentor_poll_ts: float = 0.0
+        self._mentor_inbox_sig: Optional[Tuple[int, int]] = None
         self._load_episodes()
 
         self._llm: Any = None
@@ -488,25 +494,139 @@ class SovereignBrain:
                 return f"Hibaelhárító elemző eszköz: {blk_clean}"
         return ""
 
-    def _record_dev_request(self, req_txt: str, goal: str, escalate_bridge: bool = True) -> None:
+    def _load_mentor_seen_ids(self) -> set[str]:
+        if not self._mentor_seen_file.exists():
+            return set()
+        try:
+            raw = json.loads(self._mentor_seen_file.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                return {str(x) for x in raw[-500:]}
+        except Exception:
+            pass
+        return set()
+
+    def _save_mentor_seen_ids(self) -> None:
+        try:
+            self._mentor_seen_file.parent.mkdir(parents=True, exist_ok=True)
+            tid = threading.get_ident()
+            tmp = self._mentor_seen_file.with_name(f".{self._mentor_seen_file.name}.{tid}.tmp")
+            tmp.write_text(json.dumps(sorted(self._mentor_seen_ids)[-500:], ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self._mentor_seen_file)
+        except Exception:
+            pass
+
+    def poll_mentor_inbox(self, force_wake: bool = True) -> List[Dict[str, Any]]:
+        """Reads unseen Antigravity mentor replies from .ai_bridge/p42_antigravity_replies.jsonl without restart."""
+        if not self._mentor_inbox_file.exists():
+            return []
+        try:
+            st = self._mentor_inbox_file.stat()
+            sig = (int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))), int(st.st_size))
+        except Exception:
+            return []
+        with self._lock:
+            if self._mentor_inbox_sig == sig:
+                return []
+            self._mentor_inbox_sig = sig
+        try:
+            lines = self._mentor_inbox_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except Exception:
+            return []
+
+        consumed: List[Dict[str, Any]] = []
+        changed = False
+        for raw_line in lines:
+            s = raw_line.strip()
+            if not s:
+                continue
+            try:
+                entry = json.loads(s)
+                if not isinstance(entry, dict):
+                    entry = {"reply": str(entry)}
+            except Exception:
+                entry = {"reply": s}
+            reply_txt = str(entry.get("reply") or entry.get("answer") or entry.get("message") or "").strip()
+            if not reply_txt:
+                continue
+            rid = str(entry.get("id") or hashlib.sha256(s.encode("utf-8")).hexdigest()[:16])
+            with self._lock:
+                if rid in self._mentor_seen_ids:
+                    continue
+                self._mentor_seen_ids.add(rid)
+                changed = True
+
+            dlp = FinancialDLPFilter.scan(reply_txt)
+            if dlp:
+                self.amygdala_gate.trip(dlp)
+                continue
+
+            topic = str(entry.get("topic") or self._active_topic or "AGI és Szuperintelligencia").strip()[:80]
+            vec = embed_48d(reply_txt)
+            self.hybrid_memory.record_experience(
+                source="advisor_antigravity",
+                topic=topic,
+                summary=f"[Antigravity válasz]: {reply_txt[:360]}",
+                vec_48d=vec,
+                goal_type="LEARNING",
+                action_taken="antigravity_mentor_reply",
+                strategy_id=self.working_memory.foreground.active_strategy_id,
+                outcome_status="success",
+                valence=0.68,
+                salience=0.92,
+                promote_semantic=True,
+            )
+            self._publish_packet("AntigravityBridge", "PFC", reply_txt[:240], vec_48d=vec, salience=0.92)
+            with self._lock:
+                self._episodic_texts.append(f"Antigravity mentor: {reply_txt[:180]}")
+                self._episodic_vecs.append(vec.copy())
+                if len(self._episodic_texts) > 200:
+                    self._episodic_texts = self._episodic_texts[-200:]
+                    self._episodic_vecs = self._episodic_vecs[-200:]
+                if self._last_evolution_blocker.startswith(("reflection:", "skill_quarantined:")):
+                    self._last_evolution_blocker = "none"
+            consumed.append({"id": rid, "topic": topic, "reply": reply_txt})
+
+        if changed:
+            self._save_mentor_seen_ids()
+        if consumed and force_wake:
+            latest = consumed[-1]
+            with self._lock:
+                maslow_c = self._last_maslow_v.copy()
+                th_d = self._last_thalamus_delta
+                g_a = self._last_g_agc
+            self._dispatch_cortex_wake(
+                "mentor_reply",
+                latest["reply"][:900],
+                0.15,
+                0.0,
+                float(np.linalg.norm(maslow_c)),
+                th_d,
+                g_a,
+                "THINK",
+            )
+        return consumed
+
+    def _record_dev_request(self, req_txt: str, goal: str, escalate_bridge: bool = True, target: str = "auto") -> None:
         ok_req, filt_req = self.evo_breaker.filter_dev_request(req_txt)
         if not ok_req:
             if "bank" in filt_req.lower() or "pénzügyi" in filt_req.lower() or "domain" in filt_req.lower():
                 self.amygdala_gate.trip(filt_req)
             return
         is_new_req = False
+        prefix = "[ANTIGRAVITY] " if target == "antigravity" and not filt_req.startswith("[ANTIGRAVITY]") else ""
+        disp_req = f"{prefix}{filt_req}"
         with self._lock:
-            if filt_req not in list(self._dev_requests)[-5:]:
-                self._dev_requests.append(filt_req)
+            if disp_req not in list(self._dev_requests)[-5:]:
+                self._dev_requests.append(disp_req)
                 is_new_req = True
         if is_new_req:
             try:
                 self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
                 with open(self._dev_req_file, "a", encoding="utf-8") as df:
-                    df.write(json.dumps({"ts": time.time(), "request": filt_req, "goal": goal}, ensure_ascii=False) + "\n")
+                    df.write(json.dumps({"ts": time.time(), "request": filt_req, "goal": goal, "target": target}, ensure_ascii=False) + "\n")
             except Exception:
                 pass
-            if escalate_bridge and self.dev_advisor_bridge.enable_external_apis:
+            if escalate_bridge and target != "antigravity" and self.dev_advisor_bridge.enable_external_apis:
                 self._escalate_external_advisor_async(filt_req, goal)
 
     def synthesize_or_run_skill(
@@ -744,6 +864,10 @@ class SovereignBrain:
 
     def _foraging_loop(self) -> None:
         while self._cortex_running:
+            now_poll = time.perf_counter()
+            if (now_poll - self._last_mentor_poll_ts) >= 1.0:
+                self._last_mentor_poll_ts = now_poll
+                self.poll_mentor_inbox(force_wake=True)
             try:
                 item = self._foraging_queue.get(timeout=0.2)
             except queue.Empty:
@@ -926,6 +1050,9 @@ class SovereignBrain:
         now = time.perf_counter()
         if reason == "text_input":
             self._last_human_chat_time = now
+        elif reason == "mentor_reply":
+            if (now - self._last_human_chat_time) < 5.0:
+                return
         else:
             if (now - self._last_human_chat_time) < 12.0:
                 return
@@ -947,7 +1074,7 @@ class SovereignBrain:
                 "maslow_v": self._last_maslow_v.copy(),
                 "frames": [fr for _, fr in self._frame_buffer],
             }
-        if reason in ("text_input", "resume_background"):
+        if reason in ("text_input", "resume_background", "mentor_reply"):
             if reason == "text_input":
                 self._last_human_chat_time = now
             while not self._cortex_queue.empty():
@@ -1084,7 +1211,8 @@ class SovereignBrain:
                         "1. TILOS szó szerint visszamondani a felhasználó kérdését/feladványát (`A feladvány:...`)!\n"
                         "2. Válaszolj természetesen, magyarul, befejezett mondatokban, egyes szám első személyben, Markdown csillagok (**) nélkül!\n"
                         "3. Logikai feladványnál hibamentesen vezesd le a feltételeket és mondd ki pontosan a végeredményt! Beszélgetésnél használd a látásodat is és válaszolj 2-3 mondatban.\n"
-                        "4. Ha új saját Python eszköz kell: `ESZKÖZ: <feladat>`. Ha új belső szabályt/politikát írsz magadnak: `SZABÁLY: <irányelv>`."
+                        "4. Ha új saját Python eszköz kell: `ESZKÖZ: <feladat>`. Ha új belső szabályt/politikát írsz magadnak: `SZABÁLY: <irányelv>`.\n"
+                        "5. Ha elakadt a fejlődésed vagy a saját forráskódodról / működésedről kérdeznéd az Antigravity fejlesztő-mentorodat (fájlos hídon, nem HTTP-n): `ANTIGRAVITY: <kérdés vagy kérés>`."
                     )
                     ctx_line = f"{extra_reading[:420]}" if extra_reading else (f"Friss olvasmány: {forg[:160]}" if not is_complex else "")
                     vis_ctx = f"[Látás: {vis_raw[:150]}] [Partner: {partner_disp}] [Aktív téma: {self._active_topic}]\n" if not is_complex else ""
@@ -1103,30 +1231,38 @@ class SovereignBrain:
                         "A ΔP-42 kognitív rendszer nyelvi kérge vagy (látás, hallás, memória, GitHub/arXiv kutatás, Python sandbox). "
                         "Beszélj természetesen magyarul, Markdown nélkül, 1-2 teljes mondatban! "
                         "Téma kutatása: KERESÉS: <téma>. Saját Python eszköz írása: ESZKÖZ: <feladat>. "
-                        "Saját viselkedési szabály írása/módosítása: SZABÁLY: <szabály>. Nagy bővítés: FEJLESZTÉS: <igény>."
+                        "Saját viselkedési szabály írása/módosítása: SZABÁLY: <szabály>. Nagy bővítés: FEJLESZTÉS: <igény>. "
+                        "Közvetlen kérdés/segítségkérés az Antigravity fejlesztő-mentorodhoz fájlos üzenőn (főleg elakadáskor vagy kódszintű kérdésnél): ANTIGRAVITY: <kérdés>."
                     )
                     resume_hint = "[Visszatérés a félbehagyott munkához]\n" if reason == "resume_background" else ""
+                    mentor_ctx = (
+                        f"[BEJÖVŐ ANTIGRAVITY MENTOR VÁLASZ (fájlos üzenőből)]:\n{text_in[:900]}\n"
+                        "Értékeld a választ a fejlődésed szempontjából, és ha érdemes, fogalmazz belőle SZABÁLY: vagy ESZKÖZ: lépést!\n"
+                        if reason == "mentor_reply" and text_in
+                        else ""
+                    )
                     active_m = self.mission_engine.get_active_mission()
                     mission_ctx = ""
-                    mission_prompt = text_in[:180]
+                    mission_prompt = "" if reason == "mentor_reply" else text_in[:180]
                     if active_m is not None:
                         if active_m.phase == "RESEARCH":
-                            mission_prompt = text_in[:180] or f"Alfeladat (KUTATÁS): Foglald össze az olvasmányból az okokat és definíciót: {active_m.objective[:130]}"
+                            mission_prompt = mission_prompt or f"Alfeladat (KUTATÁS): Foglald össze az olvasmányból az okokat és definíciót: {active_m.objective[:130]}"
                         elif active_m.phase == "COMPARE_SELF":
-                            mission_prompt = text_in[:180] or f"Alfeladat (ÖSSZEVETÉS): Tények: {' ; '.join(active_m.findings[-2:])[:130]} — Miben tér el ettől a ΔP-42 működése?"
+                            mission_prompt = mission_prompt or f"Alfeladat (ÖSSZEVETÉS): Tények: {' ; '.join(active_m.findings[-2:])[:130]} — Miben tér el ettől a ΔP-42 működése?"
                         elif active_m.phase == "RESOLVE_AND_BUILD":
-                            mission_prompt = text_in[:180] or f"Alfeladat (MEGOLDÁS): Feltárt eltérés: {' ; '.join(active_m.differences[-1:])[:120]} — Adj SZABÁLY: és/vagy ESZKÖZ: megoldást!"
+                            mission_prompt = mission_prompt or f"Alfeladat (MEGOLDÁS): Feltárt eltérés: {' ; '.join(active_m.differences[-1:])[:120]} — Adj SZABÁLY: és/vagy ESZKÖZ: megoldást!"
                         mission_ctx = f"[Alfeladat ({active_m.phase}): {active_m.title[:68]} | Tények={len(active_m.findings)} Eltérés={len(active_m.differences)}]\n"
                     pol_ctx = f"[Saját szabályaim: {policy_line[:140]}]\n" if policy_line else ""
                     ctx_head = (
                         f"{resume_hint}"
+                        f"{mentor_ctx}"
                         f"{mission_ctx}"
                         f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')} | Blocker: {self._last_evolution_blocker}]\n"
                         f"{pol_ctx}"
                         f"[Önkritika: {self.self_critique.last_critique[:70]}] [Arc: {faces_now}, {partner_disp[:38]}]\n"
                         f"[Látás: {vis[:100]}] [Olvasmány: {forg[:90]}] [Memória: {hybrid_str[:90]}]"
                     )
-                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or 'Elemezd a saját hibajelzéseidet, az olvasmányokat, és dönts: mit kutass, milyen saját Python eszközt vagy szabályt írj magadnak!'}"
+                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or 'Elemezd a saját hibajelzéseidet, a mentorod/olvasmányaid válaszait, és dönts: mit kutass, kérdezel-e ANTIGRAVITY:-től, vagy milyen saját Python eszközt/szabályt írj!'}"
 
                 self._cortex_cycle += 1
                 thought = ""
@@ -1197,7 +1333,7 @@ class SovereignBrain:
 
                     if (
                         not thought
-                        and reason != "text_input"
+                        and reason not in ("text_input", "mentor_reply")
                         and not self._llm_uses_gpu
                         and self.dev_advisor_bridge.enable_external_apis
                         and (
@@ -1217,7 +1353,7 @@ class SovereignBrain:
                                     f"Önkritika: {self.self_critique.last_critique[:120]} | Blocker: {self._last_evolution_blocker}\n"
                                     "Adj tömör, tényszerű, nem ismétlődő magyar nyelvű kognitív szintézist (2-3 mondat, Markdown ** nélkül), "
                                     "és ha konkrét új szabály vagy Python készség segíti a fejlődést, írj a végére legfeljebb egy "
-                                    "`SZABÁLY: ...` vagy `ESZKÖZ: ...` sort!"
+                                    "`SZABÁLY: ...` vagy `ESZKÖZ: ...` sort (vagy ha rendszerszintű kód-elakadást látsz, `ANTIGRAVITY: <kérdés a fejlesztőnek>`)!"
                                 ),
                             )
                         )
@@ -1399,8 +1535,24 @@ class SovereignBrain:
                                 except queue.Full:
                                     pass
 
+                    ag_q = self._classify_antigravity_question(thought)
+                    if ag_q:
+                        self._record_dev_request(ag_q, goal=goal, escalate_bridge=False, target="antigravity")
+                        self.hybrid_memory.record_experience(
+                            source="cortex",
+                            topic=self._active_topic,
+                            summary=f"Kérdés Antigravity mérnök-mentornak: {ag_q[:240]}",
+                            vec_48d=t_vec,
+                            goal_type=goal,
+                            action_taken="ask_antigravity",
+                            strategy_id=self.working_memory.foreground.active_strategy_id,
+                            outcome_status="neutral",
+                            valence=0.1,
+                            salience=0.84,
+                            promote_semantic=True,
+                        )
                     req_txt, extra_search_q = self._classify_dev_or_search(thought)
-                    if not req_txt:
+                    if not req_txt and not ag_q:
                         req_txt = self._detect_implicit_dev_request(thought)
                     if req_txt:
                         self._record_dev_request(req_txt, goal=goal, escalate_bridge=True)
@@ -1500,6 +1652,16 @@ class SovereignBrain:
         if t and t[-1] not in ".!?»\")":
             return "incomplete_sentence"
         return None
+
+    @staticmethod
+    def _classify_antigravity_question(thought: str) -> str:
+        """Extracts direct questions/requests addressed to the Antigravity IDE mentor."""
+        m_ag = re.search(
+            r"(?:^|[\n.!?]\s+|[,;]\s*)(?:ANTIGRAVITY(?:[_\s-]+K[EÉ]R[EÉ]S)?|FEJLESZT[ŐO][_\s-]+MENTOR)\s*:\s*(.+)",
+            thought or "",
+            re.IGNORECASE,
+        )
+        return m_ag.group(1).strip()[:280] if m_ag else ""
 
     @staticmethod
     def _classify_dev_or_search(thought: str) -> Tuple[str, str]:
