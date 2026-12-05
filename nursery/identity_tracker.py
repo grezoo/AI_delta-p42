@@ -20,6 +20,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from nursery.concept_graph import is_valid_topic
+
 DEFAULT_IDENTITY_FILE = Path(__file__).resolve().parent.parent / "data" / "synapses" / "dp42_identity.json"
 
 
@@ -74,7 +76,7 @@ class PersonalityTracker:
                 verified_skills_count=int(raw.get("verified_skills_count", 0)),
                 successful_reflections=int(raw.get("successful_reflections", 0)),
                 sleep_consolidations=int(raw.get("sleep_consolidations", 0)),
-                signature_interests={str(k): float(v) for k, v in raw.get("signature_interests", {}).items()},
+                signature_interests={str(k): float(v) for k, v in raw.get("signature_interests", {}).items() if is_valid_topic(str(k))},
                 partner_trust={str(k): float(v) for k, v in raw.get("partner_trust", {}).items()},
                 archetype=arch,
                 personality_formed=bool(raw.get("personality_formed", False)),
@@ -156,7 +158,7 @@ class PersonalityTracker:
     ) -> IdentityProfile:
         clean_t = (topic or "").strip(" .!?,:;\t\n")[:48]
         low_t = clean_t.lower()
-        if len(clean_t) < 4 or low_t.startswith(("arra ", "erre ", "hogy ", "milyen ", "különösen ", "olyan ")):
+        if not is_valid_topic(clean_t):
             clean_t = ""
         with self._lock:
             p = self.profile

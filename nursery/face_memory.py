@@ -6,7 +6,7 @@ from pathlib import Path
 import json
 import os
 import threading
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import cv2
 import numpy as np
@@ -18,7 +18,7 @@ DEFAULT_FACES_FILE = Path(__file__).resolve().parent.parent / "data" / "synapses
 class FaceMemory:
     """Computes normalized 64D face-crop descriptors using pure tensors (weights_only=True) + JSON."""
 
-    def __init__(self, faces_path: Path = DEFAULT_FACES_FILE, sim_threshold: float = 0.88) -> None:
+    def __init__(self, faces_path: Path = DEFAULT_FACES_FILE, sim_threshold: float = 0.85) -> None:
         self.faces_path = Path(faces_path)
         self.meta_path = self.faces_path.with_suffix(".json")
         self.sim_threshold = float(sim_threshold)
@@ -26,6 +26,7 @@ class FaceMemory:
         self.labels: List[str] = []
         self.embeddings: List[np.ndarray] = []
         self.person_emotions: Dict[str, str] = {}
+        self._last_emb: Optional[np.ndarray] = None
         self._load()
 
     def _load(self) -> None:
@@ -87,8 +88,15 @@ class FaceMemory:
         return self.person_emotions.get(clean, "ismeretlen")
 
     @staticmethod
+    def is_unnamed(label: str) -> bool:
+        clean = (label or "").split(" (")[0].replace("Új ", "").strip()
+        return clean.startswith("Személy#") or clean in ("Ismeretlen személy", "nincs", "")
+
+    @staticmethod
     def _embed_crop(bgr_crop: np.ndarray) -> np.ndarray:
-        gray = cv2.resize(cv2.cvtColor(bgr_crop, cv2.COLOR_BGR2GRAY), (8, 8)).astype(np.float32).flatten()
+        gray_u8 = cv2.resize(cv2.cvtColor(bgr_crop, cv2.COLOR_BGR2GRAY), (8, 8))
+        gray_u8 = cv2.equalizeHist(gray_u8)
+        gray = gray_u8.astype(np.float32).flatten()
         gray -= float(np.mean(gray))
         norm = float(np.linalg.norm(gray))
         if norm > 1e-6:
@@ -100,6 +108,7 @@ class FaceMemory:
             return "nincs"
         emb = self._embed_crop(bgr_crop)
         with self._lock:
+            self._last_emb = emb.copy()
             best_sim = -1.0
             best_label = ""
             for lbl, ref in zip(self.labels, self.embeddings):
@@ -116,3 +125,33 @@ class FaceMemory:
                 self.save()
                 return f"Új {new_lbl}"
             return "Ismeretlen személy"
+
+    def rename_person(self, old_or_current_label: str, new_name: str) -> Optional[str]:
+        """Binds a real human name to a detected face slot (even when 32 generic slots filled)."""
+        clean_new = " ".join((new_name or "").strip().split())[:40]
+        if not clean_new or self.is_unnamed(clean_new):
+            return None
+        base_old = (old_or_current_label or "").split(" (")[0].replace("Új ", "").strip()
+        with self._lock:
+            idx = -1
+            if base_old and base_old in self.labels:
+                idx = self.labels.index(base_old)
+            elif self._last_emb is not None and self.embeddings:
+                best_sim = -2.0
+                for i, (lbl, ref) in enumerate(zip(self.labels, self.embeddings)):
+                    sim = float(np.dot(self._last_emb, ref))
+                    bonus = 0.08 if self.is_unnamed(lbl) else 0.0
+                    if sim + bonus > best_sim:
+                        best_sim = sim + bonus
+                        idx = i
+            if idx >= 0:
+                self.labels[idx] = clean_new
+                if self._last_emb is not None:
+                    self.embeddings[idx] = self._last_emb.copy()
+            elif len(self.labels) < 32 and self._last_emb is not None:
+                self.labels.append(clean_new)
+                self.embeddings.append(self._last_emb.copy())
+            else:
+                return None
+            self.save()
+            return clean_new

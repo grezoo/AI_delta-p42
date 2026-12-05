@@ -8,7 +8,11 @@ from typing import Dict, List
 _SUFFIX_RE = re.compile(
     r"(okat|eket|öket|akat|ságok|ségek|ról|ről|ból|ből|nak|nek|val|vel|ban|ben|hoz|hez|höz|től|tól|kor|ért|ság|ség|ok|ek|ök|ak)$"
 )
-_STOP = frozenset({"hogy", "egy", "nem", "van", "volt", "vagy", "mert", "mint", "csak", "már", "még", "ezt", "azt", "ami", "aki", "szia", "kérlek"})
+_STOP = frozenset({
+    "hogy", "egy", "nem", "van", "volt", "vagy", "mert", "mint", "csak", "már", "még", "ezt",
+    "azt", "ami", "aki", "szia", "kérlek", "minden", "ezen", "igen", "most", "kérdés", "feladvány",
+    "egyik", "mindegyik", "valamelyik", "mesélj", "ismeretlen",
+})
 
 
 def analyze_hungarian_text(text: str) -> Dict[str, object]:
@@ -36,5 +40,6 @@ def analyze_hungarian_text(text: str) -> Dict[str, object]:
         if stem not in stems:
             stems.append(stem)
 
-    entities = re.findall(r"(?:@[a-zA-Z0-9_]+|\b[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]{2,})", text)
+    raw_entities = re.findall(r"(?:@[a-zA-Z0-9_]+|\b[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű]{2,})", text)
+    entities = [e for e in raw_entities if e.lstrip("@").lower() not in _STOP]
     return {"intent": intent, "stems": stems[:6], "entities": entities[:4]}

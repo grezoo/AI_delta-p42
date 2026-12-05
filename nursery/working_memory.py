@@ -79,7 +79,7 @@ class WorkingMemoryStack:
         """Preempt foreground only when incoming salience exceeds active foreground & shielding threshold."""
         with self._lock:
             now = time.perf_counter()
-            fg_recent = (now - self.foreground.last_active_at) < max(self.resume_idle_s, 20.0)
+            fg_recent = (now - self.foreground.last_active_at) < max(self.resume_idle_s, 45.0)
             eff_shield = (
                 max(float(shield_threshold), float(self.foreground.salience))
                 if (not self.foreground.is_background_mission and fg_recent)

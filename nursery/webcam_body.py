@@ -73,7 +73,7 @@ class AudioEar:
 
             for m_size in ("small", "base", "tiny"):
                 try:
-                    self._whisper = WhisperModel(m_size, device="cpu", compute_type="int8")
+                    self._whisper = WhisperModel(m_size, device="cpu", compute_type="int8", cpu_threads=2)
                     break
                 except Exception:
                     continue
@@ -160,6 +160,9 @@ class AudioMouth:
             .split("FEJLESZTÉS:")[0]
             .split("ESZKÖZ:")[0]
             .split("Keressünk:")[0]
+            .replace("**", "")
+            .replace("__", "")
+            .replace("`", "")
             .strip()
         )
         if not clean:
@@ -249,9 +252,23 @@ def encode_visual_48d(bgr: np.ndarray, prev_gray: Optional[np.ndarray]) -> tuple
 
 
 def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Optional[float] = None) -> None:
-    brain = SovereignBrain(enable_cortex=True, enable_vlm=not no_vlm, enable_external_advisors=True)
+    face_mem = FaceMemory()
     say_q: "queue.Queue[str]" = queue.Queue(maxsize=16)
     taste_q: "queue.Queue[list]" = queue.Queue(maxsize=8)
+    cam_state_ref: Dict[str, Any] = {}
+
+    def _rename_face_hook(old_label: str, new_name: str) -> Optional[str]:
+        renamed = face_mem.rename_person(old_label, new_name)
+        if renamed and cam_state_ref:
+            cam_state_ref["recognized_person"] = renamed
+        return renamed
+
+    brain = SovereignBrain(
+        enable_cortex=True,
+        enable_vlm=not no_vlm,
+        enable_external_advisors=True,
+        face_rename_fn=_rename_face_hook,
+    )
     def _on_topic(top: str) -> None:
         brain.set_active_topic(top, explicit=True)
         _enqueue_bounded(say_q, f"Új téma indítása: olvass utána a {top} témának, és mondd el a véleményedet!")
@@ -282,7 +299,6 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             break
     if cap is None:
         cap = cv2.VideoCapture(camera_index)
-    face_mem = FaceMemory()
     face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml") if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data") else None
 
     zero_bgr = np.zeros((240, 320, 3), dtype=np.uint8)
@@ -294,6 +310,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
         "faces": [],
         "recognized_person": "nincs",
     }
+    cam_state_ref.update(cam_state)
     cam_running = True
 
     def _camera_worker() -> None:

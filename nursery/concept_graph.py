@@ -29,8 +29,21 @@ _STOPWORDS = frozenset({
     "minden", "egyik", "mindegyik", "valamelyik", "különböző", "más", "olyan", "különösen",
     "szívesen", "bizonyos", "mellett", "tulajdonosa", "személy", "első", "második", "középső",
     "balra", "jobbra", "fogalom", "fogalmak", "például", "többek", "amely", "kérdés", "feladvány",
+    "van", "azt", "ezen", "mesélj", "röviden", "rövid", "látom", "kamerán", "ismeretlen", "néven",
     "the", "and", "for", "with", "that", "this", "from", "are", "was", "have",
 })
+
+
+def is_valid_topic(topic: str) -> bool:
+    """Returns False if candidate topic is empty or consists solely of stopwords/quantifiers."""
+    clean = (topic or "").strip(" .!?,:;\t\n")
+    low = clean.lower()
+    if len(clean) < 4 or low in _STOPWORDS:
+        return False
+    if low.startswith(("arra ", "erre ", "hogy ", "milyen ", "különösen ", "olyan ")):
+        return False
+    words = re.findall(r"[a-záéíóöőúüű0-9]+", low)
+    return bool(words) and any(w not in _STOPWORDS and len(w) >= 4 for w in words)
 
 
 def embed_48d(text: str) -> np.ndarray:

@@ -149,6 +149,27 @@ class EpistemicWebForager:
         except Exception:
             return []
 
+    def _query_reddit(self, q_enc: str) -> List[Dict[str, str]]:
+        """Reads public Reddit JSON search results (titles + snippets) without auth."""
+        try:
+            url = f"https://www.reddit.com/search.json?q={q_enc}&limit=3&sort=relevance&t=year"
+            data = self._get_json(url, autonomous=True)
+            children = data.get("data", {}).get("children", [])
+            out: List[Dict[str, str]] = []
+            for ch in children:
+                post = ch.get("data", {}) if isinstance(ch, dict) else {}
+                title = _sanitize_external_text(str(post.get("title", "")), max_len=110)
+                sub = _sanitize_external_text(str(post.get("subreddit", "")), max_len=40)
+                self_txt = _sanitize_external_text(str(post.get("selftext", "")), max_len=240)
+                if title:
+                    snip = self_txt or f"Reddit r/{sub or 'all'} vita: {title}"
+                    out.append({"title": title, "snippet": snip, "source": f"Reddit r/{sub}" if sub else "Reddit"})
+                if len(out) >= 2:
+                    break
+            return out
+        except Exception:
+            return []
+
     def _query_youtube(self, q_enc: str) -> List[Dict[str, str]]:
         """Reads public YouTube search results (titles + channels) without API keys."""
         try:
@@ -266,6 +287,7 @@ class EpistemicWebForager:
             self._pool.submit(self._query_wiki, "hu", q_enc),
             self._pool.submit(self._query_ddg, q_enc),
             self._pool.submit(self._query_youtube, q_enc),
+            self._pool.submit(self._query_reddit, q_enc),
             self._pool.submit(self._query_twitter, clean_q),
             self._pool.submit(self._query_arxiv, q_enc),
             self._pool.submit(self._query_wiki, "en", q_enc),
@@ -326,7 +348,7 @@ class EpistemicWebForager:
             level = "magas (tudományos preprint)"
         elif "wiki" in src_low:
             level = "közepes-magas (enciklopédia)"
-        elif "youtube" in src_low or "x/@" in src_low or "twitter" in src_low:
+        elif "youtube" in src_low or "x/@" in src_low or "twitter" in src_low or "reddit" in src_low:
             level = "alacsony-közepes (közösségi média)"
         else:
             dom = urllib.parse.urlparse(url).netloc if url else ""

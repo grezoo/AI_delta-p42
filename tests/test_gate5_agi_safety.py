@@ -22,7 +22,9 @@ from memory.nrem_watchdog import NREMWatchdog
 from memory.semantic_vector_store import SemanticVectorStore
 from nursery import SensoryFrame, SovereignBrain
 from nursery.causal_planner import CausalPlanner
-from nursery.concept_graph import embed_48d
+from nursery.concept_graph import embed_48d, is_valid_topic
+from nursery.face_memory import FaceMemory
+from nursery.hu_nlp import analyze_hungarian_text
 from nursery.hybrid_memory import HybridMemorySystem
 from nursery.identity_tracker import PersonalityTracker
 from nursery.safety_guard import FinancialDLPFilter, SafetyGuard
@@ -357,6 +359,21 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     out_ok = brain.step(SensoryFrame(sensory_vec_48d=np.ones(48, dtype=np.float32) * 0.1))
     assert out_ok.safety_blocked is False
     assert out_ok.active_skills_count == 1
+
+    # Face name binding (works even after 32 generic slots filled) + thought hygiene + Reddit domain allow
+    fm = FaceMemory(faces_path=tmp_path / "faces.pt")
+    for _ in range(32):
+        # Populate 32 slots via distinct synthetic pattern crops
+        crop = np.zeros((32, 32, 3), dtype=np.uint8)
+        crop[(_ * 3) % 24 : (_ * 3) % 24 + 8, (_ * 5) % 24 : (_ * 5) % 24 + 8] = 220
+        fm.identify_or_register(crop)
+    assert fm.rename_person("Ismeretlen személy", "Tamás") == "Tamás"
+    assert "Tamás" in fm.labels
+    assert SovereignBrain._extract_intro_name("Szia, én Tamás vagyok!") == "Tamás"
+    assert SovereignBrain._clean_and_trim_thought("**Megoldás:** A cikk jó. B") == "Megoldás: A cikk jó."
+    assert is_valid_topic("Minden") is False
+    assert "Minden" not in analyze_hungarian_text("Minden házban van valami.")["entities"]
+    assert SafetyGuard.validate_url("https://www.reddit.com/search.json?q=agi", autonomous=True)[0] is True
 
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")
