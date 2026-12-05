@@ -180,6 +180,26 @@ def test_skill_tdd_register_invoke_and_tamper(tmp_path):
         FailureSignal(source="sandbox", topic="t", strategy_id="skill_synthesis", error_signature=syn_rep.error_signature)
     ).category.value == "sandbox_error"
 
+    # Measured state-delta skill promotion (sandbox -> promoted in-process execution -> auto-demote on regression)
+    r1 = reg2.invoke("repaired_fn", {"a": 1})
+    assert r1["ok"] is True and r1.get("_execution_mode") != "promoted_inprocess"
+    assert reg2.record_impact("repaired_fn", 0.3, success=True)[0] is False  # Needs >=2 measured positive runs
+    r2 = reg2.invoke("repaired_fn", {"a": 1, "b": 2})
+    assert r2["ok"] is True
+    prom_ok, _ = reg2.record_impact("repaired_fn", 0.4, success=True)
+    assert prom_ok is True
+    assert reg2.skills["repaired_fn"].promoted is True
+    assert (tmp_path / "skills" / "promoted" / "repaired_fn.py").exists()
+    r3 = reg2.invoke("repaired_fn", {"a": 1, "b": 2, "c": 3})
+    assert r3["ok"] is True and r3.get("_execution_mode") == "promoted_inprocess"
+    # Reload preserves promoted state cleanly
+    reg3 = SkillRegistry(skills_root=tmp_path / "skills", sandbox=sbx, safety_guard=guard)
+    assert reg3.skills["repaired_fn"].promoted is True
+    assert reg3.invoke("repaired_fn", {"x": 1}).get("_execution_mode") == "promoted_inprocess"
+    # Regression triggers automatic demotion back out of promoted set
+    reg3.record_impact("repaired_fn", -0.8, success=False)
+    assert reg3.skills["repaired_fn"].promoted is False
+
     # Unused missing import auto-prune + policy_hints_fn injection + coding rule diagnosis
     captured_prompts = []
     def _mock_unused_import_llm(prompt: str) -> str:
@@ -515,6 +535,19 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     assert len(consumed_replies) == 1
     assert any("Antigravity mentor:" in ep for ep in brain._episodic_texts)
     assert brain.poll_mentor_inbox(force_wake=False) == []
+
+    # Directive tag extraction never bleeds across tags, and skill outputs promote into live brain context
+    drift_sample = "Érdeklődsz a KERESÉS: AGI témában, ilyenkor szükség van ESZKÖZ: variancia elemző. ANTIGRAVITY: Ellenőrizd a sandboxot."
+    assert SovereignBrain._extract_directive_tag(drift_sample, r"KERES[EÉ]S", boundary_required=True) == ""
+    assert SovereignBrain._extract_directive_tag("KERESÉS: Darwini intelligencia\nESZKÖZ: mérő", r"KERES[EÉ]S", boundary_required=True) == "Darwini intelligencia"
+    assert SovereignBrain._extract_directive_tag(drift_sample, r"ESZK[ÖO]Z", boundary_required=False) == "variancia elemző"
+    # Run stat_avg_tool twice through SovereignBrain -> feeds computed payload & graduates to PROMOTED
+    brain.synthesize_or_run_skill("statisztikai átlag számítás")
+    brain.synthesize_or_run_skill("statisztikai átlag számítás")
+    ctx_sk_line, _ = brain.run_relevant_skill_for_context("statisztikai átlag számítás")
+    assert "stat_avg_tool" in ctx_sk_line and "PROMOTED" in ctx_sk_line
+    assert "mean" in ctx_sk_line or "word_count" in ctx_sk_line
+    assert brain.skill_registry.snapshot()["promoted_skills"] >= 1
 
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")

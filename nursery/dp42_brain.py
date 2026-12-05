@@ -345,6 +345,7 @@ class SovereignBrain:
         self._last_auto_skill_ts: float = time.perf_counter()
         self._last_evolution_blocker: str = "none"
         self._last_skill_attempt: str = ""
+        self._last_skill_result: str = ""
         self._last_inference_trace: Dict[str, Any] = {}
         self._cortex_cycle: int = 0
         self._last_blocker_escalated_at: float = 0.0
@@ -629,6 +630,78 @@ class SovereignBrain:
             if escalate_bridge and target != "antigravity" and self.dev_advisor_bridge.enable_external_apis:
                 self._escalate_external_advisor_async(filt_req, goal)
 
+    def _compute_cognitive_health_score(self) -> float:
+        """Transparent scalar cognitive state score for pre/post skill promotion evaluation."""
+        try:
+            sm = self.self_awareness.get_self_model()
+            conf = float(sm.get("confidence", 0.5))
+            causal = float(self.causal_planner.stats().get("causal_links", 0))
+            sem_n = float(self.semantic_store.count())
+            sk_n = float(self.skill_registry.snapshot().get("active_skills", 0))
+            diss = float(self._dissonance_energy)
+            rep_pen = 5.0 if "ismétlődés" in (self.self_critique.last_critique or "") else 0.0
+            return round(causal * 0.6 + sem_n * 0.4 + conf * 25.0 + sk_n * 1.5 - diss * 20.0 - rep_pen, 4)
+        except Exception:
+            return 0.0
+
+    @staticmethod
+    def _format_skill_output_preview(res: Dict[str, Any], max_len: int = 220) -> str:
+        if not isinstance(res, dict):
+            return str(res)[:max_len]
+        clean = {k: v for k, v in res.items() if k not in ("ok", "_execution_mode")}
+        if clean:
+            try:
+                return json.dumps(clean, ensure_ascii=False, default=str)[:max_len]
+            except Exception:
+                return str(clean)[:max_len]
+        return f"ok={res.get('ok')}"
+
+    @staticmethod
+    def _extract_directive_tag(thought: str, tag_pattern: str, boundary_required: bool = True, max_len: int = 140) -> str:
+        """Extracts directive payload cleanly without bleeding across adjacent tags or clauses."""
+        prefix = r"(?:^|[\n.!?]\s+)" if boundary_required else r"(?:^|[\n.!?]\s+|[,;]\s+|\s+)"
+        m = re.search(rf"{prefix}{tag_pattern}\s*:\s*([^\n]+)", thought or "", re.IGNORECASE)
+        if not m:
+            return ""
+        cand = m.group(1).strip()
+        cand = re.split(
+            r"(?:,\s*)?\b(?:KERES[EÉ]S|ESZK[ÖO]Z|SZAB[ÁA]LY|POLITIKA|ANTIGRAVITY(?:[_\s-]+K[EÉ]R[EÉ]S)?|FEJLESZT[ŐO][_\s-]+MENTOR|FEJLESZT[EÉ]S)\s*:",
+            cand,
+            maxsplit=1,
+            flags=re.IGNORECASE,
+        )[0].strip(" \t\r\n,;.")
+        return cand[:max_len]
+
+    def run_relevant_skill_for_context(self, query_text: str) -> Tuple[str, Optional[Tuple[str, float, bool, bool]]]:
+        """Invokes a matching verified/promoted skill synchronously and returns its live output line for cortex synthesis."""
+        if self.amygdala_gate.is_blocked() or not (query_text or "").strip():
+            return "", None
+        matched = self.skill_registry.match_skills(query_text, top_k=1)
+        if not matched:
+            return "", None
+        rec = matched[0]
+        pre_h = self._compute_cognitive_health_score()
+        ctx_nums = [float(len(w)) for w in (query_text or "").split()[:6] if w]
+        res = self.skill_registry.invoke(
+            rec.skill_id,
+            {
+                "query": query_text[:240],
+                "text": (self._foraging_summary or query_text)[:320],
+                "topic": self._active_topic,
+                "values": ctx_nums or [1.0, 2.0, 3.0],
+            },
+        )
+        ok_run = bool(res.get("ok"))
+        preview = self._format_skill_output_preview(res, max_len=200)
+        has_payload = any(k not in ("ok", "_execution_mode", "error") for k in res.keys()) if isinstance(res, dict) else False
+        with self._lock:
+            self._last_skill_result = f"[{rec.skill_id}{'|PROMOTED' if rec.promoted else ''}] {preview}"
+            if ok_run:
+                self._last_skill_attempt = f"ok({'promoted' if rec.promoted else 'ctx'}): {rec.skill_id}"
+        mode_tag = "PROMOTED" if rec.promoted else "sandbox"
+        line = f"[Saját Python eszköz ({rec.skill_id}, {mode_tag}): {preview}]" if ok_run else ""
+        return line, (rec.skill_id, pre_h, ok_run, has_payload)
+
     def synthesize_or_run_skill(
         self,
         goal: str,
@@ -646,26 +719,49 @@ class SovereignBrain:
 
         matched = self.skill_registry.match_skills(goal, top_k=1) if (candidate_code is None and not force_synthesize) else []
         if matched:
-            res = self.skill_registry.invoke(matched[0].skill_id, {"query": goal, "topic": self._active_topic})
-            vec = embed_48d(goal)
+            rec_m = matched[0]
+            pre_h = self._compute_cognitive_health_score()
+            res = self.skill_registry.invoke(
+                rec_m.skill_id,
+                {"query": goal, "topic": self._active_topic, "text": (self._foraging_summary or goal)[:280]},
+            )
+            ok_run = bool(res.get("ok"))
+            preview = self._format_skill_output_preview(res, max_len=220)
+            has_payload = any(k not in ("ok", "_execution_mode", "error") for k in res.keys()) if isinstance(res, dict) else False
+            vec = embed_48d(f"{goal} {preview}")
             self.hybrid_memory.record_experience(
                 source="skill",
                 topic=self._active_topic,
-                summary=f"Készség futtatva ({matched[0].skill_id}): ok={res.get('ok')}",
+                summary=f"Készség ({rec_m.skill_id}) kimenet: {preview}",
                 vec_48d=vec,
                 goal_type=self._active_goal,
-                action_taken=f"skill:{matched[0].skill_id}",
+                action_taken=f"skill:{rec_m.skill_id}",
                 strategy_id=self.working_memory.foreground.active_strategy_id,
-                outcome_status="success" if res.get("ok") else "failure",
-                valence=0.45 if res.get("ok") else -0.35,
-                salience=0.72,
+                outcome_status="success" if ok_run else "failure",
+                valence=0.45 if ok_run else -0.35,
+                salience=0.78,
                 error_signature=str(res.get("error", ""))[:140],
+                promote_semantic=ok_run and has_payload,
             )
-            if res.get("ok"):
-                with self._lock:
+            post_h = self._compute_cognitive_health_score()
+            delta_h = (post_h - pre_h) + (0.2 if (ok_run and has_payload and post_h >= pre_h) else (-0.4 if not ok_run else 0.0))
+            promoted_now, prom_msg = self.skill_registry.record_impact(rec_m.skill_id, delta_h, success=ok_run)
+            with self._lock:
+                self._last_skill_result = f"[{rec_m.skill_id}{'|PROMOTED' if (rec_m.promoted or promoted_now) else ''}] {preview}"
+                if ok_run:
                     self._last_evolution_blocker = "none"
-                    self._last_skill_attempt = f"ok(invoked): {matched[0].skill_id}"
-            return {"ok": bool(res.get("ok")), "mode": "invoked", "skill_id": matched[0].skill_id, "output": res}
+                    self._last_skill_attempt = (
+                        f"PROMOTED: {rec_m.skill_id}"
+                        if promoted_now
+                        else f"ok({'promoted' if rec_m.promoted else 'invoked'}): {rec_m.skill_id}"
+                    )
+            if promoted_now:
+                self._publish_packet("SkillRegistry", "PFC", prom_msg, vec_48d=vec, salience=0.90)
+                self.identity_tracker.record_reflection(
+                    pivoted=True,
+                    active_policies_count=self.self_policy.snapshot()["active_count"],
+                )
+            return {"ok": ok_run, "mode": "invoked", "skill_id": rec_m.skill_id, "output": res, "promoted_now": promoted_now}
 
         vec = embed_48d(goal)
         if candidate_code is None:
@@ -1197,6 +1293,7 @@ class SovereignBrain:
                     partner_disp = person_now
 
                 policy_line = self.self_policy.format_active(3)
+                skill_ctx_line, used_skill_info = self.run_relevant_skill_for_context(text_in or forg or self._active_topic)
                 active_m = None
                 if reason == "text_input":
                     social_unc = (
@@ -1217,10 +1314,12 @@ class SovereignBrain:
                     ctx_line = f"{extra_reading[:420]}" if extra_reading else (f"Friss olvasmány: {forg[:160]}" if not is_complex else "")
                     vis_ctx = f"[Látás: {vis_raw[:150]}] [Partner: {partner_disp}] [Aktív téma: {self._active_topic}]\n" if not is_complex else ""
                     pol_ctx = f"[Saját szabályaim: {policy_line[:180]}]\n" if (policy_line and not is_complex) else ""
+                    sk_ctx = f"{skill_ctx_line}\n" if (skill_ctx_line and not is_complex) else ""
                     usr_msg = (
                         f"Identitás={id_snap['stage']} | {eq_line}\n"
                         f"{vis_ctx}"
                         f"{pol_ctx}"
+                        f"{sk_ctx}"
                         f"Memória: {hybrid_str[:160]} | Korábbi: {hist[:140]}\n"
                         + (f"{ctx_line}\n" if ctx_line else "")
                         + (f"{social_unc}\n" if social_unc else "")
@@ -1253,12 +1352,14 @@ class SovereignBrain:
                             mission_prompt = mission_prompt or f"Alfeladat (MEGOLDÁS): Feltárt eltérés: {' ; '.join(active_m.differences[-1:])[:120]} — Adj SZABÁLY: és/vagy ESZKÖZ: megoldást!"
                         mission_ctx = f"[Alfeladat ({active_m.phase}): {active_m.title[:68]} | Tények={len(active_m.findings)} Eltérés={len(active_m.differences)}]\n"
                     pol_ctx = f"[Saját szabályaim: {policy_line[:140]}]\n" if policy_line else ""
+                    sk_ctx = f"{skill_ctx_line}\n" if skill_ctx_line else ""
                     ctx_head = (
                         f"{resume_hint}"
                         f"{mentor_ctx}"
                         f"{mission_ctx}"
                         f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')} | Blocker: {self._last_evolution_blocker}]\n"
                         f"{pol_ctx}"
+                        f"{sk_ctx}"
                         f"[Önkritika: {self.self_critique.last_critique[:70]}] [Arc: {faces_now}, {partner_disp[:38]}]\n"
                         f"[Látás: {vis[:100]}] [Olvasmány: {forg[:90]}] [Memória: {hybrid_str[:90]}]"
                     )
@@ -1349,7 +1450,8 @@ class SovereignBrain:
                                 question=(
                                     f"Belső cél ({goal}, ciklus={self._cortex_cycle}): {mission_prompt or self._active_topic}\n"
                                     f"Olvasmány: {forg[:260]}\n"
-                                    f"Memória/szabályok: {hybrid_str[:200]} | {policy_line[:160]}\n"
+                                    + (f"{skill_ctx_line}\n" if skill_ctx_line else "")
+                                    + f"Memória/szabályok: {hybrid_str[:200]} | {policy_line[:160]}\n"
                                     f"Önkritika: {self.self_critique.last_critique[:120]} | Blocker: {self._last_evolution_blocker}\n"
                                     "Adj tömör, tényszerű, nem ismétlődő magyar nyelvű kognitív szintézist (2-3 mondat, Markdown ** nélkül), "
                                     "és ha konkrét új szabály vagy Python készség segíti a fejlődést, írj a végére legfeljebb egy "
@@ -1408,6 +1510,20 @@ class SovereignBrain:
                     self.concept_graph.observe(thought, valence=0.05)
                     self.causal_planner.observe_text(thought, topic=self._active_topic)
                     crit_txt = self.self_critique.evaluate(thought, epistemic_summary=f"{forg} {hybrid_str}".strip(), visual_percept=vis)
+                    if used_skill_info is not None:
+                        sid_u, pre_hu, ok_u, has_pay_u = used_skill_info
+                        post_hu = self._compute_cognitive_health_score()
+                        crit_bonus = 0.35 if "jól megalapozott" in crit_txt else (-0.45 if "ismétlődés" in crit_txt else 0.15)
+                        delta_ctx = (post_hu - pre_hu) + (crit_bonus if (ok_u and has_pay_u) else -0.45)
+                        prom_u, prom_msg_u = self.skill_registry.record_impact(sid_u, delta_ctx, success=ok_u)
+                        if prom_u:
+                            self._publish_packet("SkillRegistry", "PFC", prom_msg_u, vec_48d=t_vec, salience=0.92)
+                            with self._lock:
+                                self._last_skill_attempt = f"PROMOTED: {sid_u}"
+                            self.identity_tracker.record_reflection(
+                                pivoted=True,
+                                active_policies_count=self.self_policy.snapshot()["active_count"],
+                            )
                     with self._lock:
                         self._last_inference_trace = {
                             "tick": self._tick,
@@ -1509,7 +1625,7 @@ class SovereignBrain:
                         if upd_m is not None and prev_phase == "RESOLVE_AND_BUILD" and upd_m.skill_goal:
                             mission_skill_goal = upd_m.skill_goal
 
-                    m_tool = re.search(r"ESZK[ÖO]Z\s*:\s*(.+)", thought, re.IGNORECASE)
+                    m_tool_txt = self._extract_directive_tag(thought, r"ESZK[ÖO]Z", boundary_required=False, max_len=120)
                     now_sk = time.perf_counter()
                     auto_skill_due = (
                         reason != "text_input"
@@ -1518,8 +1634,7 @@ class SovereignBrain:
                         and self._skill_queue.empty()
                         and len(self.skill_registry.skills) < 36
                     )
-                    if m_tool or mission_skill_goal or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
-                        m_tool_txt = m_tool.group(1).strip() if m_tool else ""
+                    if m_tool_txt or mission_skill_goal or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
                         m_tool_head = re.split(r"[\s(.:]+", m_tool_txt)[0].lower() if m_tool_txt else ""
                         tool_goal = (
                             mission_skill_goal
@@ -1556,8 +1671,8 @@ class SovereignBrain:
                         req_txt = self._detect_implicit_dev_request(thought)
                     if req_txt:
                         self._record_dev_request(req_txt, goal=goal, escalate_bridge=True)
-                    m_search = re.search(r"KERES[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
-                    search_q = (m_search.group(1).strip() if m_search else extra_search_q) or self._detect_implicit_curiosity_query(thought)
+                    m_search_txt = self._extract_directive_tag(thought, r"KERES[EÉ]S", boundary_required=True, max_len=100)
+                    search_q = (m_search_txt or extra_search_q) or self._detect_implicit_curiosity_query(thought)
                     if search_q and self.enable_epistemic_foraging:
                         if self._foraging_thread and self._foraging_thread.is_alive():
                             try:
@@ -1656,12 +1771,12 @@ class SovereignBrain:
     @staticmethod
     def _classify_antigravity_question(thought: str) -> str:
         """Extracts direct questions/requests addressed to the Antigravity IDE mentor."""
-        m_ag = re.search(
-            r"(?:^|[\n.!?]\s+|[,;]\s*)(?:ANTIGRAVITY(?:[_\s-]+K[EÉ]R[EÉ]S)?|FEJLESZT[ŐO][_\s-]+MENTOR)\s*:\s*(.+)",
-            thought or "",
-            re.IGNORECASE,
+        return SovereignBrain._extract_directive_tag(
+            thought,
+            r"(?:ANTIGRAVITY(?:[_\s-]+K[EÉ]R[EÉ]S)?|FEJLESZT[ŐO][_\s-]+MENTOR)",
+            boundary_required=False,
+            max_len=280,
         )
-        return m_ag.group(1).strip()[:280] if m_ag else ""
 
     @staticmethod
     def _classify_dev_or_search(thought: str) -> Tuple[str, str]:
