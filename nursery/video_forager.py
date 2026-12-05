@@ -206,6 +206,27 @@ class VideoForager:
         scene_type = "dinamikus többjelenetes/interakciós videó" if scene_diff >= 18.0 else "stabil előadás/párbeszéd beállítás"
         return f"Képi kulcskockák ({len(frames)}/3): max_arc={max_faces}, {scene_type}"
 
+    def _fetch_description(self, video_id: str, max_chars: int = 360) -> str:
+        """Fallback: extract video description from YouTube watch page HTML."""
+        try:
+            url = f"https://www.youtube.com/watch?v={urllib.parse.quote(video_id)}"
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Accept-Language": "hu-HU,hu;q=0.9,en-US;q=0.8",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                html_txt = resp.read(250_000).decode("utf-8", errors="ignore")
+            m = re.search(r'"shortDescription":"((?:\\.|[^"\\]){20,1200})"', html_txt)
+            if m:
+                raw_desc = json.loads(f'"{m.group(1)}"')
+                return _clean_text(raw_desc, max_len=max_chars)
+        except Exception:
+            pass
+        return ""
+
     def search_and_watch(
         self,
         query: str,
@@ -241,7 +262,11 @@ class VideoForager:
             if transcript:
                 parts.append(f"Beszéd-átirat: {transcript}")
             else:
-                parts.append(f"Videó téma: {item['title']}")
+                desc = self._fetch_description(item["id"], max_chars=360)
+                if desc:
+                    parts.append(f"Videó leírás: {desc}")
+                else:
+                    parts.append(f"Videó téma: {item['title']}")
             out.append(
                 {
                     "title": item["title"],
