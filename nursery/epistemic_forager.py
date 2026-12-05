@@ -103,6 +103,8 @@ class EpistemicWebForager:
 
     def _query_wiki(self, lang: str, q_enc: str) -> List[Dict[str, str]]:
         try:
+            clean_q = urllib.parse.unquote(q_enc).strip()
+            q_tokens = [w.lower() for w in re.findall(r"[a-zA-ZáéíóöőúüűÁÉÍÓÖŐÚÜŰ0-9]{4,}", clean_q)]
             url = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={q_enc}&srlimit=3&format=json"
             data = self._get_json(url, autonomous=True)
             hits = data.get("query", {}).get("search", [])
@@ -114,8 +116,14 @@ class EpistemicWebForager:
                     full_hu = self._fetch_hu_summary(title)
                     if full_hu:
                         snip = full_hu
-                if snip:
-                    out.append({"title": title, "snippet": snip, "source": f"Wikipedia-{lang.upper()}"})
+                if not snip:
+                    continue
+                if q_tokens:
+                    hay = f"{title} {snip}".lower()
+                    min_hits = min(2, len(q_tokens)) if len(q_tokens) >= 2 else 1
+                    if sum(1 for tok in q_tokens if tok[:4] in hay) < min_hits:
+                        continue
+                out.append({"title": title, "snippet": snip, "source": f"Wikipedia-{lang.upper()}"})
             return out
         except Exception:
             return []

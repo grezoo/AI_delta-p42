@@ -771,6 +771,9 @@ class SovereignBrain:
                     "bőr", "bőrű", "fül", "füleken", "arc", "arcú", "kéz", "fal", "játék", "állat",
                     "közvetlenül", "ablak", "ablakon", "éjszaka", "világító", "mögött", "előtt",
                     "belül", "amely", "amelyen", "amelyet", "fűzi", "életet", "selyemben", "tűz",
+                    "tapéta", "csíkos", "csíkok", "virágos", "mintás", "mintázat", "zsinór", "ruha",
+                    "ruhával", "pulcsi", "három", "alsó", "hátság", "láthatunk", "mutat", "tartja",
+                    "díszített", "rögzítette", "függött", "csillag", "rendelkezik", "szék",
                 }
                 sensory_hints: List[str] = []
                 if (
