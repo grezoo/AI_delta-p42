@@ -769,6 +769,8 @@ class SovereignBrain:
                     "folyamatban", "nincs", "habituált", "függöny", "padló", "asztal",
                     "férfi", "fiatal", "póló", "pólót", "visel", "viselve", "viselő",
                     "bőr", "bőrű", "fül", "füleken", "arc", "arcú", "kéz", "fal", "játék", "állat",
+                    "közvetlenül", "ablak", "ablakon", "éjszaka", "világító", "mögött", "előtt",
+                    "belül", "amely", "amelyen", "amelyet", "fűzi", "életet", "selyemben", "tűz",
                 }
                 sensory_hints: List[str] = []
                 if (
@@ -783,7 +785,11 @@ class SovereignBrain:
                 elif not vis_hab and vis_p:
                     concrete = [
                         c for c in extract_concepts(vis_p)
-                        if len(c) >= 5 and c not in skip_w and c not in sensory_hints and is_valid_topic(c)
+                        if len(c) >= 6
+                        and c not in skip_w
+                        and c not in sensory_hints
+                        and is_valid_topic(c)
+                        and not c.lower().endswith(("ul", "ül", "ban", "ben", "ból", "ből", "tól", "től"))
                     ]
                     if len(concrete) >= 2:
                         sensory_hints.append(f"{concrete[0]} {concrete[1]}")
