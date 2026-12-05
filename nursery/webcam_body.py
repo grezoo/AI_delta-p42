@@ -436,6 +436,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "skills": brain.skill_registry.snapshot() if hasattr(brain, "skill_registry") else {},
                     "reflection": brain.self_reflection.snapshot() if hasattr(brain, "self_reflection") else {},
                     "self_policy": brain.self_policy.snapshot() if hasattr(brain, "self_policy") else {},
+                    "decision_weights": brain.decision_weights.snapshot() if hasattr(brain, "decision_weights") else {},
                     "missions": brain.mission_engine.snapshot() if hasattr(brain, "mission_engine") else {},
                     "evolution_diagnostics": {
                         "blocker": getattr(brain, "_last_evolution_blocker", "none"),

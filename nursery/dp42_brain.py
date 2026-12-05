@@ -52,6 +52,7 @@ from modules.emotion_mapper import EmotionTracker
 from nursery.browser_agent import BrowserAgent
 from nursery.causal_planner import CausalPlanner
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts, is_valid_topic
+from nursery.decision_weights import DEFAULT_WEIGHTS_FILE, DecisionWeightEngine
 from nursery.epistemic_forager import EpistemicWebForager
 from nursery.hu_nlp import analyze_hungarian_text
 from nursery.hybrid_memory import HybridMemorySystem
@@ -212,6 +213,9 @@ class SovereignBrain:
         self.self_awareness = SelfAwarenessModule()
         self.self_critique = SelfCritiqueModule()
         self.causal_planner = CausalPlanner(causal_path=eff_causal_path) if eff_causal_path is not None else CausalPlanner()
+        self.decision_weights = DecisionWeightEngine(
+            weights_path=(iso_base / "dp42_decision_weights.json") if graph_path is not None else DEFAULT_WEIGHTS_FILE
+        )
         self.emotion_tracker = EmotionTracker()
         self.working_memory = WorkingMemoryStack(default_topic="AGI és Szuperintelligencia", resume_idle_s=10.0)
         self.gpu_arbiter = GPUArbiter()
@@ -801,6 +805,7 @@ class SovereignBrain:
             candidate_code=candidate_code,
             existing_code=existing_code,
         )
+        self.decision_weights.record_outcome("action", "ESZKÖZ", reward=0.55 if ok else -0.45, success=bool(ok))
         self.evo_breaker.record_outcome(goal, ok)
         if ok:
             with self._lock:
@@ -1382,6 +1387,7 @@ class SovereignBrain:
                             mission_prompt = mission_prompt or f"Alfeladat (MEGOLDÁS): Feltárt eltérés: {' ; '.join(active_m.differences[-1:])[:120]} — Adj SZABÁLY: és/vagy ESZKÖZ: megoldást!"
                         mission_ctx = f"[Alfeladat ({active_m.phase}): {active_m.title[:68]} | Tények={len(active_m.findings)} Eltérés={len(active_m.differences)}]\n"
                     pol_ctx = f"[Saját szabályaim: {policy_line[:140]}]\n" if policy_line else ""
+                    dw_ctx = f"[Tanult döntési súlyok: Akciók: {self.decision_weights.format_prompt_summary('action', 4)} | Taskok: {self.decision_weights.format_prompt_summary('task', 4)}]\n"
                     sk_ctx = f"{skill_ctx_line}\n" if skill_ctx_line else ""
                     ctx_head = (
                         f"{resume_hint}"
@@ -1389,6 +1395,7 @@ class SovereignBrain:
                         f"{mission_ctx}"
                         f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')} | Blocker: {self._last_evolution_blocker}]\n"
                         f"{pol_ctx}"
+                        f"{dw_ctx}"
                         f"{sk_ctx}"
                         f"[Önkritika: {self.self_critique.last_critique[:70]}] [Arc: {faces_now}, {partner_disp[:38]}]\n"
                         f"[Látás: {vis[:100]}] [Olvasmány: {forg[:90]}] [Memória: {hybrid_str[:90]}]"
@@ -1396,6 +1403,7 @@ class SovereignBrain:
                     usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or 'Elemezd a saját hibajelzéseidet, a mentorod/olvasmányaid válaszait, és dönts: mit kutass, kérdezel-e ANTIGRAVITY:-től, vagy milyen saját Python eszközt/szabályt írj!'}"
 
                 self._cortex_cycle += 1
+                pre_cycle_h = self._compute_cognitive_health_score()
                 thought = ""
                 thought_source = "local_gguf"
                 if self._llm is not None:
@@ -1540,6 +1548,9 @@ class SovereignBrain:
                     self.concept_graph.observe(thought, valence=0.05)
                     self.causal_planner.observe_text(thought, topic=self._active_topic)
                     crit_txt = self.self_critique.evaluate(thought, epistemic_summary=f"{forg} {hybrid_str}".strip(), visual_percept=vis)
+                    post_cycle_h = self._compute_cognitive_health_score()
+                    task_reward = max(-1.0, min(1.0, (post_cycle_h - pre_cycle_h) * 0.2 + (0.35 if "jól megalapozott" in crit_txt else (-0.45 if "ismétlődés" in crit_txt else 0.05))))
+                    self.decision_weights.record_outcome("task", goal, reward=task_reward, success=("ismétlődés" not in crit_txt))
                     if used_skill_info is not None:
                         sid_u, pre_hu, ok_u, has_pay_u = used_skill_info
                         post_hu = self._compute_cognitive_health_score()
@@ -1718,6 +1729,7 @@ class SovereignBrain:
                                 else:
                                     bres = self.browser_agent.search_and_read(cmd_txt)
                                 if bres.get("ok"):
+                                    self.decision_weights.record_outcome("action", "BÖNGÉSZŐ", reward=0.55, success=True)
                                     b_sum = f"[Böngésző: {bres.get('title','')}] {bres.get('text','')[:320]}"
                                     b_vec = embed_48d(b_sum)
                                     self.hybrid_memory.record_experience(
@@ -1737,6 +1749,8 @@ class SovereignBrain:
                                     with self._lock:
                                         self._foraging_summary = b_sum
                                         self._foraging_fresh = True
+                                else:
+                                    self.decision_weights.record_outcome("action", "BÖNGÉSZŐ", reward=-0.45, success=False)
                             except Exception:
                                 pass
                         threading.Thread(target=_run_browser_bg, args=(m_browser_txt,), daemon=True, name="ΔP42-Browser").start()
