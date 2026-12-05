@@ -134,7 +134,8 @@ class EpistemicWebForager:
 
     def _query_arxiv(self, q_enc: str) -> List[Dict[str, str]]:
         try:
-            url = f"https://export.arxiv.org/api/query?search_query=all:{q_enc}&max_results=2"
+            q_expr = q_enc if q_enc.startswith("cat:") else f"all:{q_enc}"
+            url = f"https://export.arxiv.org/api/query?search_query={q_expr}&max_results=2"
             xml_txt = self._safe_fetch_bytes(
                 url,
                 headers={"User-Agent": "DeltaP42/2.0 (Scientific Research)"},
