@@ -151,16 +151,30 @@ def test_skill_tdd_register_invoke_and_tamper(tmp_path):
         attempts["n"] += 1
         if attempts["n"] == 1:
             return "```python\ndef run(context):\n    return {'ok': True, 'x': 'unterminated"
-        return "```python\nSKILL_META = {'name': 'repaired_fn', 'description': 'ok', 'triggers': ['rep']}\ndef run(context):\n    return {'ok': True, 'x': len(context)}"
+        return (
+            "```python\n"
+            "SKILL_META = {'name': 'Javított szimulációs őű', 'description': 'Kódolási teszt őűáé'}\n"
+            "def run(context):\n    return {'ok': True, 'x': len(context)}"
+        )
     synth_rep = SkillSynthesizer(registry=reg2, sandbox=sbx, safety_guard=guard, cortex_generate_fn=_mock_repair_llm)
     rep_ok, _, _ = synth_rep.synthesize_and_verify("javított készség", skill_id="repaired_fn")
     assert rep_ok is True
     assert attempts["n"] == 2
+    # Lossless Hungarian UTF-8 roundtrip through Windows subprocess IPC + auto triggers
+    rec_utf8 = SkillRegistry(skills_root=tmp_path / "skills", sandbox=sbx, safety_guard=guard).skills["repaired_fn"]
+    assert "őű" in rec_utf8.name and "\ufffd" not in rec_utf8.name
+    assert len(rec_utf8.triggers) >= 2
     syn_rep = sbx.verify_and_run("def run(c):\n    return {'x': 'abc")
     assert syn_rep.error_signature.startswith("syntax_error:")
     assert SelfReflectionEngine().analyzer.diagnose(
         FailureSignal(source="sandbox", topic="t", strategy_id="skill_synthesis", error_signature=syn_rep.error_signature)
     ).category.value == "sandbox_error"
+
+    # KÉRÉS (bare topic) vs FEJLESZTÉS (real engineering request) disambiguation
+    dev1, srch1 = SovereignBrain._classify_dev_or_search("Érdekel.\nKÉRÉS: szuperintelligencia")
+    assert dev1 == "" and srch1 == "szuperintelligencia"
+    dev2, srch2 = SovereignBrain._classify_dev_or_search("FEJLESZTÉS: gyorsabb vektor indexelő modul")
+    assert dev2 == "gyorsabb vektor indexelő modul" and srch2 == ""
 
 
 def test_hybrid_memory_and_2pc_rollback(tmp_path):

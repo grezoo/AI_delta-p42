@@ -66,7 +66,7 @@ from nursery.skill_sandbox import SkillSandbox
 from nursery.skill_synthesizer import SkillSynthesizer
 from nursery.vocab_learner import VocabLearner
 from nursery.working_memory import GPUArbiter, TaskFrame, WorkingMemoryStack
-from tools.dev_advisor_bridge import DEFAULT_CACHE_PATH, DevAdvisorBridge
+from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest, DEFAULT_CACHE_PATH, DevAdvisorBridge
 
 logger = logging.getLogger("dp42.brain")
 _GGUF_DIR = Path(__file__).resolve().parent.parent / "models" / "gguf"
@@ -917,8 +917,8 @@ class SovereignBrain:
                         "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
                         "Válaszolj 1-2 élő, természetes, egyes szám első személyű ('én') magyar mondatban! "
                         "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
-                        "Ha saját Python eszközt érdemes írni és sandboxban kipróbálni, írd külön sorba: ESZKÖZ: <konkrét feladat>. "
-                        "Csak akkor írj külön sorba FEJLESZTÉS: <konkrét igény>, ha a mért korlátaid alapján valóban hiányzik egy szoftveres képesség."
+                        "Ha egy kisebb Python eszközt érdemes helyben megírnod a sandboxban, írd külön sorba: ESZKÖZ: <konkrét kis feladat>. "
+                        "Ha NAGY fejlesztésre vagy külső szakértői segítségre van szükséged (Antigravity, Gemini, Groq, Grok), írd külön sorba: FEJLESZTÉS: <konkrét nagy igény>."
                     )
                     resume_hint = (
                         "[Munkamemória: Éppen visszatérsz a félbehagyott háttérmunkádhoz!]\n"
@@ -1014,15 +1014,8 @@ class SovereignBrain:
                             except queue.Full:
                                 pass
 
-                    m_dev = re.search(
-                        r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|K[EÉ]R[EÉ]?S(?:EM)?|K[EÉ]RJ(?:ELMEZ[EÉ]S|ÜK)?|[ÚU]J\s+K[EÉ]PESS[EÉ]G)\s*:\s*(.+)",
-                        thought,
-                        re.IGNORECASE,
-                    )
-                    req_txt = ""
-                    if m_dev:
-                        req_txt = m_dev.group(1).strip()
-                    else:
+                    req_txt, extra_search_q = self._classify_dev_or_search(thought)
+                    if not req_txt:
                         req_txt = self._detect_implicit_dev_request(thought)
                     if req_txt:
                         ok_req, filt_req = self.evo_breaker.filter_dev_request(req_txt)
@@ -1030,17 +1023,22 @@ class SovereignBrain:
                             if "bank" in filt_req.lower() or "pénzügyi" in filt_req.lower() or "domain" in filt_req.lower():
                                 self.amygdala_gate.trip(filt_req)
                         else:
+                            is_new_req = False
                             with self._lock:
                                 if filt_req not in list(self._dev_requests)[-5:]:
                                     self._dev_requests.append(filt_req)
-                            try:
-                                self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
-                                with open(self._dev_req_file, "a", encoding="utf-8") as df:
-                                    df.write(json.dumps({"ts": time.time(), "request": filt_req, "goal": goal}, ensure_ascii=False) + "\n")
-                            except Exception:
-                                pass
+                                    is_new_req = True
+                            if is_new_req:
+                                try:
+                                    self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
+                                    with open(self._dev_req_file, "a", encoding="utf-8") as df:
+                                        df.write(json.dumps({"ts": time.time(), "request": filt_req, "goal": goal}, ensure_ascii=False) + "\n")
+                                except Exception:
+                                    pass
+                                if self.dev_advisor_bridge.enable_external_apis:
+                                    self._escalate_external_advisor_async(filt_req, goal)
                     m_search = re.search(r"KERES[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
-                    search_q = m_search.group(1).strip() if m_search else self._detect_implicit_curiosity_query(thought)
+                    search_q = (m_search.group(1).strip() if m_search else extra_search_q) or self._detect_implicit_curiosity_query(thought)
                     if search_q and self.enable_epistemic_foraging:
                         if self._foraging_thread and self._foraging_thread.is_alive():
                             try:
@@ -1057,6 +1055,58 @@ class SovereignBrain:
                 logger.warning(f"LanguageCortex error: {exc}", exc_info=True)
                 with self._lock:
                     self._cortex_status = f"CORTEX_ERROR ({exc})"
+
+    @staticmethod
+    def _classify_dev_or_search(thought: str) -> Tuple[str, str]:
+        """Distinguishes true dev/upgrade tags from bare informational KÉRÉS: topic slips."""
+        m_explicit = re.search(
+            r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|[ÚU]J\s+K[EÉ]PESS[EÉ]G)\s*:\s*(.+)",
+            thought or "",
+            re.IGNORECASE,
+        )
+        if m_explicit:
+            return m_explicit.group(1).strip(), ""
+        m_req = re.search(r"K[EÉ]R[EÉ]?S(?:EM)?\s*:\s*(.+)", thought or "", re.IGNORECASE)
+        if m_req:
+            cand = m_req.group(1).strip()
+            dev_kw = ("modul", "képesség", "algoritmus", "eszköz", "rendszer", "api", "integr", "javít", "kód", "hálózat")
+            if len(cand.split()) >= 3 or any(k in cand.lower() for k in dev_kw):
+                return cand, ""
+            return "", cand
+        return "", ""
+
+    def _escalate_external_advisor_async(self, req_txt: str, goal: str) -> None:
+        """Consults Gemini/Groq/Grok (dev-only) cleanly without blocking 50 Hz core or GPU."""
+        def _worker() -> None:
+            try:
+                resp = self.dev_advisor_bridge.ask(
+                    AdvisorRequest(
+                        purpose=AdvisorPurpose.SELF_UPGRADE,
+                        topic=req_txt[:140],
+                        question=f"ΔP-42 fejlesztési kérés ({goal}): {req_txt}. Adj rövid, gyakorlati javaslatot!",
+                    )
+                )
+                if resp.ok and resp.summary and resp.provider != "antigravity_bridge":
+                    note = f"[{resp.provider}] {resp.summary[:360]}"
+                    vec = embed_48d(note)
+                    self.hybrid_memory.record_experience(
+                        source=f"advisor_{resp.provider}",
+                        topic=self._active_topic,
+                        summary=note,
+                        vec_48d=vec,
+                        goal_type="LEARNING",
+                        action_taken="external_advisor_advice",
+                        strategy_id=self.working_memory.foreground.active_strategy_id,
+                        outcome_status="success",
+                        valence=0.5,
+                        salience=0.82,
+                        promote_semantic=True,
+                    )
+                    self._publish_packet("AdvisorCortex", "PFC", note[:240], vec_48d=vec, salience=0.82)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True, name="ΔP42-DevAdvisor").start()
 
     @staticmethod
     def _detect_implicit_dev_request(thought: str) -> str:

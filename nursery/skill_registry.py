@@ -115,7 +115,10 @@ class SkillRegistry:
         meta = report.meta or {}
         rec_name = (name or meta.get("name") or clean_id)[:64]
         rec_desc = (description or meta.get("description") or "Önállóan szintetizált Python készség")[:240]
-        raw_triggers = triggers or meta.get("triggers") or [clean_id.replace("_", " ")]
+        raw_triggers = triggers or meta.get("triggers")
+        if not raw_triggers:
+            toks = [w for w in f"{rec_name} {rec_desc}".lower().replace("_", " ").split() if len(w) >= 4]
+            raw_triggers = list(dict.fromkeys([clean_id.replace("_", " ")] + toks))
         clean_trigs = [str(t).strip().lower()[:40] for t in raw_triggers if str(t).strip()][:10]
 
         with self._lock:

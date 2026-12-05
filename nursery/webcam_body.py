@@ -232,7 +232,7 @@ def encode_visual_48d(bgr: np.ndarray, prev_gray: Optional[np.ndarray]) -> tuple
 
 
 def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Optional[float] = None) -> None:
-    brain = SovereignBrain(enable_cortex=True, enable_vlm=not no_vlm)
+    brain = SovereignBrain(enable_cortex=True, enable_vlm=not no_vlm, enable_external_advisors=True)
     say_q: "queue.Queue[str]" = queue.Queue(maxsize=16)
     taste_q: "queue.Queue[list]" = queue.Queue(maxsize=8)
     def _on_topic(top: str) -> None:

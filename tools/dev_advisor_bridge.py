@@ -27,8 +27,6 @@ from typing import Any, Deque, Dict, List, Optional
 import urllib.error
 import urllib.request
 
-from nursery.safety_guard import FinancialDLPFilter
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CACHE_PATH = PROJECT_ROOT / "data" / "memory" / "dev_advisor_cache.json"
 DEFAULT_BRIDGE_LOG = PROJECT_ROOT / ".ai_bridge" / "p42_dev_requests.jsonl"
@@ -62,26 +60,53 @@ class AdvisorResponse:
 
 
 class KeyResolver:
-    """Reads API keys strictly from process env or local gitignored .env (never logged)."""
+    """Reads API keys strictly from process env or local/sibling .env for allowed AI keys only."""
+
+    _ALLOWED_AI_KEYS: frozenset[str] = frozenset({
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "XAI_API_KEY",
+        "GROK_API_KEY",
+    })
+
+    @staticmethod
+    def _scan_env_file(env_file: Path, names: tuple[str, ...]) -> Optional[str]:
+        if not env_file.exists():
+            return None
+        try:
+            for line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                k_clean = k.strip()
+                if k_clean in names and k_clean in KeyResolver._ALLOWED_AI_KEYS and v.strip():
+                    return v.strip().strip("\"'")
+        except Exception:
+            pass
+        return None
 
     @staticmethod
     def resolve(names: tuple[str, ...]) -> Optional[str]:
         for k in names:
-            val = os.environ.get(k, "").strip()
-            if val:
-                return val
-        env_file = PROJECT_ROOT / ".env"
-        if env_file.exists():
-            try:
-                for line in env_file.read_text(encoding="utf-8").splitlines():
-                    s = line.strip()
-                    if not s or s.startswith("#") or "=" not in s:
-                        continue
-                    k, v = s.split("=", 1)
-                    if k.strip() in names and v.strip():
-                        return v.strip().strip("\"'")
-            except Exception:
-                pass
+            if k in KeyResolver._ALLOWED_AI_KEYS:
+                val = os.environ.get(k, "").strip()
+                if val:
+                    return val
+
+        candidates: List[Path] = [PROJECT_ROOT / ".env", PROJECT_ROOT.parent / ".env"]
+        try:
+            for sib in sorted(PROJECT_ROOT.parent.iterdir()):
+                if sib.is_dir() and not sib.name.startswith("."):
+                    candidates.append(sib / ".env")
+        except Exception:
+            pass
+
+        for env_file in candidates:
+            found = KeyResolver._scan_env_file(env_file, names)
+            if found:
+                return found
         return None
 
 
@@ -198,6 +223,8 @@ class ProgrammerBridgeAdvisor:
 
     def ask(self, req: AdvisorRequest) -> AdvisorResponse:
         try:
+            from nursery.safety_guard import FinancialDLPFilter
+
             self.bridge_log.parent.mkdir(parents=True, exist_ok=True)
             entry = {
                 "ts": time.time(),
@@ -277,6 +304,8 @@ class DevAdvisorBridge:
                 summary="",
                 error="External advisors strictly restricted to DEV_HELP / LEARNING / SELF_UPGRADE / SKILL_REVIEW",
             )
+
+        from nursery.safety_guard import FinancialDLPFilter
 
         safe_topic = FinancialDLPFilter.sanitize_for_external(req.topic)
         safe_q = FinancialDLPFilter.sanitize_for_external(req.question)

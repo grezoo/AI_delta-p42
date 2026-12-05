@@ -156,8 +156,12 @@ def _make_safe_builtins() -> dict:
 
 
 def main() -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     if len(sys.argv) < 2:
-        sys.stdout.write(json.dumps({"ok": False, "error": "missing_request_path"}))
+        sys.stdout.write(json.dumps({"ok": False, "error": "missing_request_path"}, ensure_ascii=True))
         return 2
 
     req_path = Path(sys.argv[1]).resolve()
@@ -200,14 +204,14 @@ def main() -> int:
                 results.append({"name": name, "ok": not exp_ok, "error": f"{type(exc).__name__}: {exc}"})
 
         payload = {"ok": all_ok, "results": results, "meta": ns.get("SKILL_META", {})}
-        sys.stdout.write(json.dumps(payload, ensure_ascii=False))
+        sys.stdout.write(json.dumps(payload, ensure_ascii=True))
         return 0 if all_ok else 1
     except Exception as exc:
         sys.stdout.write(json.dumps({
             "ok": False,
             "error": f"{type(exc).__name__}: {exc}",
             "traceback": traceback.format_exc(limit=4),
-        }, ensure_ascii=False))
+        }, ensure_ascii=True))
         return 1
 
 
