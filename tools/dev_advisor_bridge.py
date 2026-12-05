@@ -144,7 +144,7 @@ class GeminiAdvisor:
                     url,
                     {
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"maxOutputTokens": 900, "temperature": 0.2},
+                        "generationConfig": {"maxOutputTokens": 4096, "temperature": 0.2},
                     },
                     headers={"x-goog-api-key": key},
                     timeout_s=timeout_s,
@@ -172,22 +172,22 @@ class GroqAdvisor:
         if not key:
             return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
         last_err = ""
-        for mdl in (self.model, "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+        for mdl in (self.model, "llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
             try:
                 data = _post_json(
                     "https://api.groq.com/openai/v1/chat/completions",
                     {
                         "model": mdl,
                         "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": 1100,
+                        "max_tokens": 2500,
                         "temperature": 0.2,
                     },
                     headers={"Authorization": f"Bearer {key}"},
                     timeout_s=timeout_s,
                 )
                 msg = data["choices"][0]["message"]
-                txt = (msg.get("content") or msg.get("reasoning") or "").strip()
-                if txt:
+                txt = (msg.get("content") or "").strip()
+                if txt and not txt.startswith(("We need to solve", "Let's solve")):
                     return AdvisorResponse(ok=True, provider=self.name, purpose="learning", summary=txt[:1600])
             except Exception as exc:
                 last_err = str(exc)[:140]
@@ -286,7 +286,13 @@ class DevAdvisorBridge:
         if not self.cache_path.exists():
             return
         try:
-            self._cache = json.loads(self.cache_path.read_text(encoding="utf-8"))
+            raw = json.loads(self.cache_path.read_text(encoding="utf-8"))
+            self._cache = {
+                k: v for k, v in raw.items()
+                if isinstance(v, dict)
+                and len(str(v.get("summary", ""))) >= 60
+                and not str(v.get("summary", "")).startswith(("We need to solve", "Let's solve"))
+            }
         except Exception:
             self._cache = {}
 
@@ -384,7 +390,7 @@ class DevAdvisorBridge:
             return [self.groq, self.gemini, self.grok]
         if pref == "grok":
             return [self.grok, self.gemini, self.groq]
-        if req.purpose in (AdvisorPurpose.SKILL_REVIEW, AdvisorPurpose.SELF_UPGRADE):
+        if req.purpose in (AdvisorPurpose.SKILL_REVIEW, AdvisorPurpose.SELF_UPGRADE, AdvisorPurpose.LEARNING):
             return [self.gemini, self.grok, self.groq]
         return [self.groq, self.gemini, self.grok]
 

@@ -1005,27 +1005,29 @@ class SovereignBrain:
                                 purpose=AdvisorPurpose.LEARNING,
                                 topic=f"Logikai tanulás: {text_in[:90]}",
                                 question=(
-                                    "Oldd meg hibamentesen lépésről lépésre, ellenőrizd ellentmondás ellen, "
-                                    "majd írd le tömören magyarul (tiszta szövegként, Markdown csillagok nélkül, "
-                                    f"a legvégén egyetlen 'Válasz: ...' sorral):\n{text_in[:1800]}"
+                                    "Oldd meg hibamentesen, ellenőrizd ellentmondás ellen, majd írd le tömören "
+                                    "(legfeljebb 5 rövid pontban, Markdown csillagok nélkül, a legvégén egyetlen "
+                                    f"'Válasz: ...' mondattal):\n{text_in[:1800]}"
                                 ),
                             )
                         )
                         if adv.ok and adv.summary and adv.provider != "antigravity_bridge":
-                            thought = adv.summary[:1200]
-                            self.hybrid_memory.record_experience(
-                                source=f"advisor_{adv.provider}",
-                                topic=self._active_topic,
-                                summary=f"Tanult megoldás ({adv.provider}): {thought[:240]}",
-                                vec_48d=embed_48d(thought),
-                                goal_type="LEARNING",
-                                action_taken="complex_puzzle_learn",
-                                strategy_id="peer_learning_bridge",
-                                outcome_status="success",
-                                valence=0.65,
-                                salience=0.88,
-                                promote_semantic=True,
-                            )
+                            cand_adv = self._clean_and_trim_thought(adv.summary[:1600])
+                            if cand_adv and not self._assess_thought_quality(cand_adv, text_in, reason):
+                                thought = cand_adv
+                                self.hybrid_memory.record_experience(
+                                    source=f"advisor_{adv.provider}",
+                                    topic=self._active_topic,
+                                    summary=f"Tanult megoldás ({adv.provider}): {thought[:240]}",
+                                    vec_48d=embed_48d(thought),
+                                    goal_type="LEARNING",
+                                    action_taken="complex_puzzle_learn",
+                                    strategy_id="peer_learning_bridge",
+                                    outcome_status="success",
+                                    valence=0.65,
+                                    salience=0.88,
+                                    promote_semantic=True,
+                                )
 
                     if not thought:
                         gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
@@ -1688,7 +1690,14 @@ class SovereignBrain:
         elif self._foraging_fresh and self._cortex_queue.empty() and (t_now - self._last_human_chat_time) >= 35.0 and self.working_memory.foreground.goal_type != "CONVERSE":
             self._dispatch_cortex_wake("foraging_discovery", self._foraging_summary[:180], pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
-        elif gate_rising_edge and dom_idx in (2, 3, 4) and float(maslow_snap[dom_idx]) >= self.curiosity_vacuum_threshold:
+        elif (
+            gate_rising_edge
+            and dom_idx in (2, 3, 4)
+            and float(maslow_snap[dom_idx]) >= self.curiosity_vacuum_threshold
+            and (t_now - self._start_perf) >= 18.0
+            and (t_now - self._last_human_chat_time) >= 18.0
+            and (t_now - self._last_cortex_wake_time) >= 22.0
+        ):
             self._dispatch_cortex_wake(f"maslow_drive_{NEED_NAMES[dom_idx]}", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
 
