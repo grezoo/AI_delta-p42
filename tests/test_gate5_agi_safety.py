@@ -379,9 +379,18 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     assert SafetyGuard.validate_url("https://huggingface.co/api/daily_papers", autonomous=True)[0] is True
     assert SafetyGuard.validate_url("http://127.0.0.1:9050/", autonomous=True)[0] is False
 
-    # Self-coding curriculum chooses distinct non-duplicate skills
+    # Self-evolving policy starts empty (no hardcodes), learns from feedback, and auto-retires bad rules
+    assert brain.self_policy.snapshot()["active_count"] == 0
+    pol = brain.self_policy.propose_or_update("Vizsgáld az ok-okozati kapcsolatokat", source="test", trigger_cue="okozat")
+    assert pol is not None and brain.self_policy.snapshot()["active_count"] == 1
+    for _ in range(3):
+        brain.self_policy.record_outcome(positive=False, error_reason="test_fail")
+    assert brain.self_policy.snapshot()["active_count"] == 0
+
+    # Dynamic skill goal derives purely from observed context/foraging/critique (never canned curriculum)
+    brain._foraging_summary = "[GitHub] temporal lora active sleep architecture"
     g1 = brain._pick_autonomous_skill_goal()
-    assert g1 and ("forrás" in g1.lower() or len(g1) > 8)
+    assert g1 and ("temporal" in g1.lower() or "lora" in g1.lower() or "sleep" in g1.lower())
 
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")

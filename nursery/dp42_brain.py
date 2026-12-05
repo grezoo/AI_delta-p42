@@ -62,6 +62,7 @@ from nursery.safety_guard import (
 )
 from nursery.self_awareness import SelfAwarenessModule
 from nursery.self_critique import SelfCritiqueModule
+from nursery.self_policy import SelfPolicyEngine
 from nursery.self_reflection import FailureSignal, SelfReflectionEngine
 from nursery.skill_registry import DEFAULT_SKILLS_ROOT, SkillRegistry
 from nursery.skill_sandbox import SkillSandbox
@@ -243,6 +244,7 @@ class SovereignBrain:
             store_dir=eff_mem_dir,
         )
         self.self_reflection = SelfReflectionEngine(self_critique=self.self_critique)
+        self.self_policy = SelfPolicyEngine(policy_path=eff_mem_dir / "self_policies.json")
         self.identity_tracker = PersonalityTracker(identity_path=eff_id_path)
 
         self.enable_cortex = bool(enable_cortex)
@@ -331,6 +333,8 @@ class SovereignBrain:
         self._face_rename_fn = face_rename_fn
         self._last_name_ask_ts: float = 0.0
         self._last_auto_skill_ts: float = 0.0
+        self._last_evolution_blocker: str = "none"
+        self._last_skill_attempt: str = ""
 
         if self.enable_cortex:
             self._start_parallel_cortices()
@@ -452,26 +456,24 @@ class SovereignBrain:
             return ""
 
     def _pick_autonomous_skill_goal(self) -> str:
-        """Selects a concrete, non-duplicate Python tool goal from gaps, critiques, and GitHub/paper discoveries."""
-        existing = set(self.skill_registry.skills.keys())
-        curriculum = [
-            ("forras_kapcsolat_elemzo", "Forrás-kapcsolat és hivatkozási átfedés ellenőrző elemző"),
-            ("ellentmondas_es_logika_ellenorzo", "Állítási ellentmondás és logikai konzisztencia ellenőrző"),
-            ("fogalom_es_okozat_rendszerezo", "Fogalom-háló és ok-okozati súlyszámoló modul"),
-            ("tudomanyos_kivonat_sulyozo", "Tudományos tanulmány és GitHub kód-relevancia rangsoroló"),
-            ("memoria_minta_kivonolo", "Epizodikus és szemantikus memória minta-kiértékelő"),
-            ("hipotezis_tesztelo_szamolo", "Több-lépéses hipotézis-konfidencia és disszonancia mérő"),
-        ]
-        for sid, desc in curriculum:
-            if sid not in existing:
-                return desc
+        """Synthesizes a novel Python tool goal purely from live gaps, critiques, blockers, and discoveries (no canned list)."""
+        existing_blob = " ".join(
+            f"{k} {v.name} {v.description}" for k, v in self.skill_registry.skills.items()
+        ).lower()
         with self._lock:
             forg = self._foraging_summary
             crit = self.self_critique.last_critique
-        seeds = [w for w in extract_concepts(f"{forg} {crit}") if len(w) >= 5][:3]
-        if seeds:
-            return f"Önálló elemző eszköz: {' '.join(seeds)}"
-        return f"Adaptív önellenőrző metrika #{len(existing) + 1}"
+            blocker = self._last_evolution_blocker
+        gaps = " ".join(self.self_awareness.get_self_model().get("growth_gaps", []))
+        raw_concepts = extract_concepts(f"{forg} {crit} {blocker} {gaps}")
+        novel = [c for c in raw_concepts if len(c) >= 5 and c not in existing_blob][:3]
+        if len(novel) >= 2:
+            return f"Önálló Python modul: {' '.join(novel)}"
+        if blocker and blocker != "none":
+            blk_clean = re.sub(r"[^a-zA-Záéíóöőúüű0-9\s]", " ", blocker).strip()[:48]
+            if blk_clean and blk_clean.lower() not in existing_blob:
+                return f"Hibaelhárító elemző eszköz: {blk_clean}"
+        return ""
 
     def synthesize_or_run_skill(
         self,
@@ -511,6 +513,9 @@ class SovereignBrain:
         if candidate_code is None:
             allow, why = self.evo_breaker.allow_synthesis(goal, vec)
             if not allow:
+                with self._lock:
+                    self._last_evolution_blocker = f"circuit_breaker:{why}"
+                    self._last_skill_attempt = f"blocked({why}): {goal[:48]}"
                 return {"ok": False, "error": why}
 
         ok, msg, rep = self.skill_synthesizer.synthesize_and_verify(
@@ -520,6 +525,10 @@ class SovereignBrain:
         )
         self.evo_breaker.record_outcome(goal, ok)
         if ok:
+            with self._lock:
+                self._last_evolution_blocker = "none"
+                self._last_skill_attempt = f"ok: {msg[:60]}"
+            self.self_policy.record_outcome(positive=True)
             self.identity_tracker.record_skill_mastered(skill_id or goal[:32], self.skill_registry.snapshot()["active_skills"])
             self.hybrid_memory.record_experience(
                 source="skill_synth",
@@ -550,6 +559,16 @@ class SovereignBrain:
             episodic_store=self.episodic_store,
             vec_48d=vec,
         )
+        self.self_policy.record_outcome(positive=False, error_reason=rep.error_signature or msg)
+        self.self_policy.propose_or_update(
+            rule=diag.remediation,
+            source="skill_failure",
+            trigger_cue=diag.category.value,
+            reason=f"karantén ({rep.error_signature[:40]})",
+        )
+        with self._lock:
+            self._last_evolution_blocker = f"skill_quarantined:{(rep.error_signature or msg)[:60]}"
+            self._last_skill_attempt = f"fail({diag.category.value}): {goal[:48]}"
         self.identity_tracker.record_reflection(pivoted=mut is not None)
         return {"ok": False, "mode": "quarantined", "error": rep.error_signature or msg, "diagnosis": diag.category.value}
 
@@ -972,49 +991,51 @@ class SovereignBrain:
                 else:
                     partner_disp = person_now
 
+                policy_line = self.self_policy.format_active(3)
                 if reason == "text_input":
-                    ask_name_hint = ""
-                    if (
-                        faces_now > 0
-                        and self._is_unnamed_person(person_now)
-                        and not intro_name
-                        and not is_complex
-                        and (time.perf_counter() - self._last_name_ask_ts) >= 120.0
-                    ):
-                        self._last_name_ask_ts = time.perf_counter()
-                        ask_name_hint = "\n[Utasítás: A kamerán látsz valakit, akinek még nem tudod a nevét; a válaszod végén röviden kérdezd meg tőle: Hogy hívnak?]"
+                    social_unc = (
+                        "[Társas bizonytalanság: még névtelen személy a kamerán]"
+                        if (faces_now > 0 and self._is_unnamed_person(person_now) and not intro_name and not is_complex)
+                        else ""
+                    )
                     sys_msg = (
-                        "Te a ΔP-42 önálló magyar kognitív entitás vagy, akinek küldetése valódi AGI-vá és szuperintelligenciává fejlődni. "
-                        "SZIGORÚ SZABÁLYOK:\n"
-                        "1. TILOS szó szerint megismételni vagy visszamondani a felhasználó kérdését/feladványát (`A feladvány:...`)!\n"
-                        "2. Válaszolj kizárólag értelmes, magyar nyelvű, befejezett mondatokban, tiszta szövegként (Markdown csillagok ** nélkül)!\n"
-                        "3. Ha a felhasználó logikai feladványt, rejtvényt vagy összetett elemzést ad, hibamentesen vezesd le a feltételeket és mondd ki pontosan a végeredményt! Ha rövid beszélgetés, használd a látásodat is és válaszolj 2-3 teljes mondatban.\n"
-                        "4. Kis Python eszközhöz írj külön sorba `ESZKÖZ: <feladat>` sort; nagy fejlesztéshez `FEJLESZTÉS: <igény>` sort."
+                        "A ΔP-42 kognitív rendszer nyelvi kérge vagy: kamerával látsz (VLM), mikrofonnal hallasz (Whisper), "
+                        "memóriád, web/GitHub/tudományos kutatód és Python sandboxod van.\n"
+                        "SZABÁLYOK:\n"
+                        "1. TILOS szó szerint visszamondani a felhasználó kérdését/feladványát (`A feladvány:...`)!\n"
+                        "2. Válaszolj természetesen, magyarul, befejezett mondatokban, egyes szám első személyben, Markdown csillagok (**) nélkül!\n"
+                        "3. Logikai feladványnál hibamentesen vezesd le a feltételeket és mondd ki pontosan a végeredményt! Beszélgetésnél használd a látásodat is és válaszolj 2-3 mondatban.\n"
+                        "4. Ha új saját Python eszköz kell: `ESZKÖZ: <feladat>`. Ha új belső szabályt/politikát írsz magadnak: `SZABÁLY: <irányelv>`."
                     )
                     ctx_line = f"{extra_reading[:420]}" if extra_reading else (f"Friss olvasmány: {forg[:160]}" if not is_complex else "")
                     vis_ctx = f"[Látás: {vis_raw[:150]}] [Partner: {partner_disp}] [Aktív téma: {self._active_topic}]\n" if not is_complex else ""
+                    pol_ctx = f"[Saját szabályaim: {policy_line[:180]}]\n" if (policy_line and not is_complex) else ""
                     usr_msg = (
                         f"Identitás={id_snap['stage']} | {eq_line}\n"
                         f"{vis_ctx}"
+                        f"{pol_ctx}"
                         f"Memória: {hybrid_str[:160]} | Korábbi: {hist[:140]}\n"
                         + (f"{ctx_line}\n" if ctx_line else "")
+                        + (f"{social_unc}\n" if social_unc else "")
                         + f"Felhasználó teljes üzenete:\n{text_in[:2000]}"
-                        + ask_name_hint
                     )
                 else:
                     sys_msg = (
-                        "Te a ΔP-42 önálló magyar AGI-jelölt entitás vagy. "
-                        "Csak magyarul, Markdown nélkül, 1-2 teljes mondatban beszélj! "
-                        "Ha egy témát kutatnál: KERESÉS: <téma>. Kis Python eszköz: ESZKÖZ: <feladat>. Nagy igény: FEJLESZTÉS: <igény>."
+                        "A ΔP-42 kognitív rendszer nyelvi kérge vagy (látás, hallás, memória, GitHub/arXiv kutatás, Python sandbox). "
+                        "Beszélj természetesen magyarul, Markdown nélkül, 1-2 teljes mondatban! "
+                        "Téma kutatása: KERESÉS: <téma>. Saját Python eszköz írása: ESZKÖZ: <feladat>. "
+                        "Saját viselkedési szabály írása/módosítása: SZABÁLY: <szabály>. Nagy bővítés: FEJLESZTÉS: <igény>."
                     )
                     resume_hint = "[Visszatérés a félbehagyott munkához]\n" if reason == "resume_background" else ""
+                    pol_ctx = f"[Saját szabályaim: {policy_line[:140]}]\n" if policy_line else ""
                     ctx_head = (
                         f"{resume_hint}"
-                        f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')}]\n"
+                        f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')} | Blocker: {self._last_evolution_blocker}]\n"
+                        f"{pol_ctx}"
                         f"[Önkritika: {self.self_critique.last_critique[:70]}] [Arc: {faces_now}, {partner_disp[:38]}]\n"
                         f"[Látás: {vis[:100]}] [Olvasmány: {forg[:90]}] [Memória: {hybrid_str[:90]}]"
                     )
-                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {text_in[:180] or 'Fogalmazd meg röviden, mit tanultál, milyen hibát látsz magadon vagy mire vagy kíváncsi!'}"
+                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {text_in[:180] or 'Elemezd a saját hibajelzéseidet, az olvasmányokat, és dönts: mit kutass, milyen saját Python eszközt vagy szabályt írj magadnak!'}"
 
                 thought = ""
                 if self._llm is not None:
@@ -1131,7 +1152,7 @@ class SovereignBrain:
                         partner_label=self._recognized_person,
                     )
                     if "ismétlődés észlelve" in crit_txt or self._high_dissonance_ticks >= 25:
-                        _, mut = self.self_reflection.analyze_and_adapt(
+                        diag_c, mut = self.self_reflection.analyze_and_adapt(
                             FailureSignal(
                                 source="cortex",
                                 topic=self._active_topic,
@@ -1145,7 +1166,30 @@ class SovereignBrain:
                             episodic_store=self.episodic_store,
                             vec_48d=t_vec,
                         )
+                        self.self_policy.record_outcome(positive=False, error_reason=crit_txt[:60])
+                        self.self_policy.propose_or_update(
+                            rule=diag_c.remediation,
+                            source="reflection",
+                            trigger_cue=diag_c.category.value,
+                            reason=f"önreflexió ({crit_txt[:40]})",
+                        )
+                        with self._lock:
+                            self._last_evolution_blocker = f"reflection:{diag_c.category.value}"
                         self.identity_tracker.record_reflection(pivoted=mut is not None)
+                    elif "jól megalapozott" in crit_txt:
+                        self.self_policy.record_outcome(positive=True)
+                        with self._lock:
+                            if self._last_evolution_blocker.startswith("reflection:"):
+                                self._last_evolution_blocker = "none"
+
+                    m_pol = re.search(r"(?:SZAB[ÁA]LY|POLITIKA)\s*:\s*(.+)", thought, re.IGNORECASE)
+                    if m_pol:
+                        self.self_policy.propose_or_update(
+                            rule=m_pol.group(1).strip(),
+                            source="cortex_self_edit",
+                            trigger_cue=self._active_topic,
+                            reason="önálló SZABÁLY-alkotás",
+                        )
 
                     m_tool = re.search(r"ESZK[ÖO]Z\s*:\s*(.+)", thought, re.IGNORECASE)
                     now_sk = time.perf_counter()
@@ -1158,13 +1202,14 @@ class SovereignBrain:
                     )
                     if m_tool or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
                         tool_goal = (m_tool.group(1).strip() if m_tool else self._pick_autonomous_skill_goal())[:100]
-                        if auto_skill_due:
-                            self._last_auto_skill_ts = now_sk
-                        if self._skill_thread and self._skill_thread.is_alive():
-                            try:
-                                self._skill_queue.put_nowait((tool_goal, ""))
-                            except queue.Full:
-                                pass
+                        if tool_goal:
+                            if auto_skill_due:
+                                self._last_auto_skill_ts = now_sk
+                            if self._skill_thread and self._skill_thread.is_alive():
+                                try:
+                                    self._skill_queue.put_nowait((tool_goal, ""))
+                                except queue.Full:
+                                    pass
 
                     req_txt, extra_search_q = self._classify_dev_or_search(thought)
                     if not req_txt:
@@ -1239,7 +1284,7 @@ class SovereignBrain:
             return ""
         lines = t.splitlines()
         tag_lines: List[str] = []
-        while lines and re.match(r"^(?:KERES[EÉ]S|ESZK[ÖO]Z|FEJLESZT[EÉ]S|(?:K[EÉ]RJ[ÜU]NK\s+)?T[ÁA]MOGAT[ÁA]S)\s*:", lines[-1].strip(), re.IGNORECASE):
+        while lines and re.match(r"^(?:KERES[EÉ]S|ESZK[ÖO]Z|SZAB[ÁA]LY|POLITIKA|FEJLESZT[EÉ]S|(?:K[EÉ]RJ[ÜU]NK\s+)?T[ÁA]MOGAT[ÁA]S)\s*:", lines[-1].strip(), re.IGNORECASE):
             tag_lines.insert(0, lines.pop().strip())
         prose = "\n".join(lines).strip()
         if prose and prose[-1] not in ".!?»\")":
@@ -1281,8 +1326,6 @@ class SovereignBrain:
         if words and sum(1 for w in words if w in en_sw) > max(4, len(words) // 4):
             return "english_drift"
         if reason == "text_input" and any(p in t.lower() for p in ("még nem értek el bármilyen következtetést", "első képkockát elemzem")):
-            return "off_topic_refusal"
-        if any(p in t.lower() for p in ("nem egy önálló", "nem vagyok egy önálló", "nem vagyok önálló", "a fenti szöveg")):
             return "off_topic_refusal"
         if t and t[-1] not in ".!?»\")":
             return "incomplete_sentence"

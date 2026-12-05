@@ -422,6 +422,11 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "identity": brain.identity_tracker.snapshot() if hasattr(brain, "identity_tracker") else {},
                     "skills": brain.skill_registry.snapshot() if hasattr(brain, "skill_registry") else {},
                     "reflection": brain.self_reflection.snapshot() if hasattr(brain, "self_reflection") else {},
+                    "self_policy": brain.self_policy.snapshot() if hasattr(brain, "self_policy") else {},
+                    "evolution_diagnostics": {
+                        "blocker": getattr(brain, "_last_evolution_blocker", "none"),
+                        "last_skill_attempt": getattr(brain, "_last_skill_attempt", ""),
+                    },
                     "safety_blocked": brain.amygdala_gate.is_blocked() if hasattr(brain, "amygdala_gate") else False,
                     "hybrid_memory": {
                         "semantic": brain.semantic_store.count() if hasattr(brain, "semantic_store") else 0,

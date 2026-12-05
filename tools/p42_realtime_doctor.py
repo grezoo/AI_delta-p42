@@ -65,8 +65,10 @@ def main() -> None:
             ident = (st.get("identity") or {}).get("stage") or "BOLCSODE"
             sk_n = (st.get("skills") or {}).get("active_skills") or 0
             strat = (st.get("working_memory") or {}).get("active_strategy_id") or "-"
+            diag = st.get("evolution_diagnostics") or {}
+            pol = st.get("self_policy") or {}
             print(
-                f"[t={st.get('tick')} | {topic} | id={ident} | strat={strat} | sk={sk_n} | wm={wm} | c={st.get('causal_links', 0)}] P42: {thought[:160]}"
+                f"[t={st.get('tick')} | {topic} | id={ident} | strat={strat} | sk={sk_n} | pol={pol.get('active_count', 0)}(rw={pol.get('rewrite_count', 0)}) | blk={diag.get('blocker', 'none')} | wm={wm} | c={st.get('causal_links', 0)}] P42: {thought[:160]}"
             )
             low_t = thought.lower()
             if any(k in low_t for k in ("programozó", "orvos", "újabb érzékszerv", "szeretném kérni", "építsd be", "szükségem lenne", "hiányolom")):
