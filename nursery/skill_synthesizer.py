@@ -100,7 +100,7 @@ def run(context: dict) -> dict:
             "FELADAT: Írj egy TÖMÖR (max 28 sor, rövid docstring nélkül!), futtatható Python készség-modult.\n"
             "SZIGORÚ SZABÁLYOK:\n"
             "- KIZÁRÓLAG ezek importálhatók: math, statistics, re, json, collections, itertools, numpy.\n"
-            "- SZIGORÚAN TILOS bármilyen más modul (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, subprocess, socket, urllib, eval, exec, open).\n"
+            "- SZIGORÚAN TILOS bármilyen más modul vagy dinamikus builtin (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, subprocess, socket, urllib, eval, exec, compile, open, getattr, setattr, __import__). Kód-/szintaxis-elemzéshez is tiszta `re` és sztring/sor-elemzést használj `ast`/`compile` nélkül!\n"
             "- Kötelező: `SKILL_META = {'name': ..., 'description': ...}` és `def run(context: dict) -> dict`.\n"
             "- FONTOS: A visszatérő `dict` MINDIG tartalmazza az `'ok': True` kulcsot, és `context.get(...)` alapértelmezést használj, hogy üres `{}` bemenet se dobjon hibát!\n"
             "- CSAK egyetlen ```python ... ``` kódblokkot írj, magyarázat nélkül!\n"
@@ -187,7 +187,9 @@ def run(context: dict) -> dict:
                 )
                 return ok_reg, reg_msg, rep
             last_err = rep.error_signature or "; ".join(rep.violations)
-            if "policy_violation" in last_err.lower() or "dlp" in last_err.lower():
+            err_low = last_err.lower()
+            severe_sec = any(k in err_low for k in ("dlp", "socket", "subprocess", "urllib", "ctypes", "shutil", "eval", "exec"))
+            if severe_sec or ("policy_violation" in err_low and explicit_candidate):
                 break
 
         if code:
