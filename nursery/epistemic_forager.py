@@ -134,8 +134,10 @@ class EpistemicWebForager:
 
     def _query_arxiv(self, q_enc: str) -> List[Dict[str, str]]:
         try:
-            q_expr = q_enc if q_enc.startswith("cat:") else f"all:{q_enc}"
-            url = f"https://export.arxiv.org/api/query?search_query={q_expr}&max_results=2"
+            is_cat = q_enc.startswith("cat:")
+            q_expr = q_enc if is_cat else f"all:{q_enc}"
+            sort_q = "&sortBy=submittedDate&sortOrder=descending" if is_cat else ""
+            url = f"https://export.arxiv.org/api/query?search_query={q_expr}&max_results=3{sort_q}"
             xml_txt = self._safe_fetch_bytes(
                 url,
                 headers={"User-Agent": "DeltaP42/2.0 (Scientific Research)"},
@@ -144,11 +146,14 @@ class EpistemicWebForager:
             root = ET.fromstring(xml_txt)
             ns = {"atom": "http://www.w3.org/2005/Atom"}
             out: List[Dict[str, str]] = []
-            for entry in root.findall("atom:entry", ns)[:2]:
+            for entry in root.findall("atom:entry", ns)[:3]:
                 title = _sanitize_external_text((entry.findtext("atom:title", "", ns) or "").replace("\n", " "), max_len=100)
                 summary = _sanitize_external_text((entry.findtext("atom:summary", "", ns) or "").replace("\n", " "), max_len=260)
-                if title and summary:
-                    out.append({"title": title, "snippet": summary, "source": "arXiv-Science"})
+                if not title or not summary or "withdrawn" in summary.lower():
+                    continue
+                out.append({"title": title, "snippet": summary, "source": "arXiv-Science"})
+                if len(out) >= 2:
+                    break
             return out
         except Exception:
             return []
