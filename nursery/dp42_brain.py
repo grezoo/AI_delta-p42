@@ -895,6 +895,8 @@ class SovereignBrain:
             else:
                 goal, code_opt = item
                 force_synth = False
+            while self._cortex_running and (time.time() - getattr(self, "_last_human_chat_time", 0.0)) < 12.0:
+                time.sleep(0.25)
             try:
                 res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None, force_synthesize=bool(force_synth))
                 if res.get("ok"):
@@ -964,6 +966,8 @@ class SovereignBrain:
                     {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 mondatban (személy, tárgyak, fények), költői képek nélkül."},
                     {"role": "user", "content": content},
                 ]
+                while self._cortex_running and (time.time() - getattr(self, "_last_human_chat_time", 0.0)) < 8.0:
+                    time.sleep(0.25)
                 t0 = time.perf_counter()
                 with self.gpu_arbiter.slot("VLM"):
                     dev = next(self._vlm_model.parameters()).device
