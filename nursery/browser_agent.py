@@ -19,19 +19,21 @@ import urllib.parse
 
 from nursery.safety_guard import FinancialDLPFilter, SafetyGuard
 
-DEFAULT_BROWSER_PROFILE = Path(__file__).resolve().parent.parent / "data" / "browser_profile"
+DEFAULT_EDGE_USER_DATA = Path.home() / "AppData" / "Local" / "Microsoft" / "Edge" / "User Data"
+DEFAULT_BROWSER_PROFILE = Path(__file__).resolve().parent.parent / "data" / "edge_profile"
 
 
 class BrowserAgent:
-    """Thread-safe lazy Playwright Chromium controller with strict DLP & URL isolation."""
+    """Thread-safe lazy Playwright Microsoft Edge controller with bank/DLP guard."""
 
     def __init__(
         self,
-        profile_dir: Path = DEFAULT_BROWSER_PROFILE,
-        headless: bool = True,
+        profile_dir: Optional[Path] = None,
+        headless: bool = False,
         timeout_ms: int = 12000,
     ) -> None:
-        self.profile_dir = Path(profile_dir)
+        self.profile_dir = Path(profile_dir) if profile_dir else DEFAULT_EDGE_USER_DATA
+        self.fallback_profile_dir = DEFAULT_BROWSER_PROFILE
         self.headless = bool(headless)
         self.timeout_ms = int(timeout_ms)
         self._lock = threading.RLock()
@@ -44,13 +46,24 @@ class BrowserAgent:
             return self._page
         from playwright.sync_api import sync_playwright
 
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
         self._pw = sync_playwright().start()
-        self._ctx = self._pw.chromium.launch_persistent_context(
-            user_data_dir=str(self.profile_dir),
-            headless=self.headless,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
+        for candidate_dir in (self.profile_dir, self.fallback_profile_dir):
+            try:
+                candidate_dir.mkdir(parents=True, exist_ok=True)
+                self._ctx = self._pw.chromium.launch_persistent_context(
+                    user_data_dir=str(candidate_dir),
+                    channel="msedge",
+                    headless=self.headless,
+                    args=["--disable-blink-features=AutomationControlled"],
+                )
+                break
+            except Exception:
+                self._ctx = None
+        if self._ctx is None:
+            self._ctx = self._pw.chromium.launch_persistent_context(
+                user_data_dir=str(self.fallback_profile_dir),
+                headless=self.headless,
+            )
         self._page = self._ctx.pages[0] if self._ctx.pages else self._ctx.new_page()
         self._page.set_default_timeout(self.timeout_ms)
         return self._page

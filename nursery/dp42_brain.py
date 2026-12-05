@@ -204,7 +204,10 @@ class SovereignBrain:
         # Gate 4: Graph, Forager, Hybrid Memory, Sandbox Skills & Self-Reflection
         self.concept_graph = ConceptGraph(graph_path=graph_path) if graph_path is not None else ConceptGraph()
         self.epistemic_forager = EpistemicWebForager()
-        self.browser_agent = BrowserAgent(profile_dir=eff_mem_dir.parent / "browser_profile")
+        self.browser_agent = BrowserAgent(
+            profile_dir=(eff_mem_dir.parent / "edge_profile") if graph_path is not None else None,
+            headless=False,
+        )
         self.vocab_learner = VocabLearner(vocab_path=eff_vocab_path) if eff_vocab_path is not None else VocabLearner()
         self.self_awareness = SelfAwarenessModule()
         self.self_critique = SelfCritiqueModule()
@@ -1711,7 +1714,7 @@ class SovereignBrain:
                         def _run_browser_bg(cmd_txt: str) -> None:
                             try:
                                 if cmd_txt.startswith(("http://", "https://")):
-                                    bres = self.browser_agent.open_url(cmd_txt, autonomous=(reason != "text_input"))
+                                    bres = self.browser_agent.open_url(cmd_txt, autonomous=False)
                                 else:
                                     bres = self.browser_agent.search_and_read(cmd_txt)
                                 if bres.get("ok"):
