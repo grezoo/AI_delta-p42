@@ -566,7 +566,7 @@ class SovereignBrain:
         )
         self.self_policy.record_outcome(positive=False, error_reason=rep.error_signature or msg)
         self.self_policy.propose_or_update(
-            rule=diag.remediation,
+            rule=diag.recommended_action,
             source="skill_failure",
             trigger_cue=diag.category.value,
             reason=f"karantén ({rep.error_signature[:40]})",
@@ -1221,7 +1221,7 @@ class SovereignBrain:
                         )
                         self.self_policy.record_outcome(positive=False, error_reason=crit_txt[:60])
                         self.self_policy.propose_or_update(
-                            rule=diag_c.remediation,
+                            rule=diag_c.recommended_action,
                             source="reflection",
                             trigger_cue=diag_c.category.value,
                             reason=f"önreflexió ({crit_txt[:40]})",

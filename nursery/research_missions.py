@@ -159,7 +159,7 @@ class ResearchMissionEngine:
         return m
 
     def record_cortex_progress(self, thought: str, skill_verified: bool = False) -> Optional[ResearchMission]:
-        clean = " ".join((thought or "").strip().split())[:420]
+        clean = " ".join((thought or "").strip().split())[:900]
         if len(clean) < 40:
             return None
         low = clean.lower()

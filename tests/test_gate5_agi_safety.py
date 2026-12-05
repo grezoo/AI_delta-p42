@@ -386,6 +386,10 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     for _ in range(3):
         brain.self_policy.record_outcome(positive=False, error_reason="test_fail")
     assert brain.self_policy.snapshot()["active_count"] == 0
+    # Failing skill synthesis must record recommended_action into self_policy without AttributeError
+    fail_sk = brain.synthesize_or_run_skill("tiltott modul próba", candidate_code="import socket\ndef run(c): return {'ok': True}", skill_id="bad_sock_test")
+    assert fail_sk["ok"] is False
+    assert brain.self_policy.snapshot()["active_count"] >= 1
 
     # Dynamic skill goal derives purely from observed context/foraging/critique (never canned curriculum)
     brain._foraging_summary = "[GitHub] temporal lora active sleep architecture"
