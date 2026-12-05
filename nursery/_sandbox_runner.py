@@ -146,13 +146,27 @@ def _make_safe_builtins() -> dict:
         "frozenset", "int", "isinstance", "issubclass", "len", "list", "map",
         "max", "min", "pow", "range", "repr", "reversed", "round", "set",
         "slice", "sorted", "str", "sum", "tuple", "zip",
-        "Exception", "ValueError", "TypeError", "KeyError", "IndexError",
+        "Exception", "AssertionError", "ValueError", "TypeError", "KeyError", "IndexError",
         "ZeroDivisionError", "RuntimeError", "StopIteration",
     )
     safe = {k: getattr(builtins, k) for k in keep if hasattr(builtins, k)}
     safe["__import__"] = _safe_import
     safe["print"] = lambda *a, **k: None
     return safe
+
+
+def _to_jsonable(obj):
+    if obj is None or isinstance(obj, (bool, int, float, str)):
+        return obj
+    if hasattr(obj, "tolist"):
+        return obj.tolist()
+    if hasattr(obj, "item"):
+        return obj.item()
+    if isinstance(obj, dict):
+        return {str(k): _to_jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_to_jsonable(x) for x in obj]
+    return obj
 
 
 def main() -> int:
@@ -169,6 +183,18 @@ def main() -> int:
     sandbox_root = Path(req["sandbox_dir"]).resolve()
     code_path = Path(req["code_path"]).resolve()
     max_mem_mb = int(req.get("max_mem_mb", 128))
+    np_dir = str(req.get("numpy_dir") or "").strip()
+    if np_dir and os.path.isdir(np_dir):
+        sys.path.insert(0, np_dir)
+        try:
+            import numpy  # noqa: F401
+        except Exception:
+            pass
+        finally:
+            try:
+                sys.path.remove(np_dir)
+            except ValueError:
+                pass
 
     _apply_windows_job_object(max_mem_mb * 1024 * 1024)
     _install_audit_hook(sandbox_root)
@@ -192,6 +218,7 @@ def main() -> int:
                 out = run_fn(dict(ctx))
                 if not isinstance(out, dict):
                     raise TypeError("run(context) must return a dict")
+                out = _to_jsonable(out)
                 has_keys = all(k in out for k in exp_keys)
                 json.dumps(out, ensure_ascii=False)  # Ensure JSON-serializable output
                 case_ok = has_keys if exp_ok else True

@@ -774,6 +774,8 @@ class SovereignBrain:
                     "tapéta", "csíkos", "csíkok", "virágos", "mintás", "mintázat", "zsinór", "ruha",
                     "ruhával", "pulcsi", "három", "alsó", "hátság", "láthatunk", "mutat", "tartja",
                     "díszített", "rögzítette", "függött", "csillag", "rendelkezik", "szék",
+                    "ágyhoz", "ágyon", "ágyak", "párna", "párnák", "párnákkal", "párnahuzat",
+                    "textil", "felülete", "felszerelt", "szobával", "szobában", "hálószoba", "ajtó",
                 }
                 sensory_hints: List[str] = []
                 if (

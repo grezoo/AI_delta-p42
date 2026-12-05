@@ -129,6 +129,12 @@ def test_skill_tdd_register_invoke_and_tamper(tmp_path):
     assert res["ok"] is True
     assert abs(res["mean"] - 4.0) < 1e-5
 
+    # NumPy inside isolated sandbox works cleanly (even when installed in --user site-packages)
+    np_rep = sbx.verify_and_run(
+        "import numpy as np\ndef run(c):\n    arr = np.array([2.0, 4.0])\n    return {'ok': True, 'm': float(np.mean(arr)), 'n': np.int64(2)}\n"
+    )
+    assert np_rep.passed is True, np_rep.error_signature
+
     # Simulate file tampering -> SHA-256 verification blocks & auto-disables
     skill_file = Path(reg2.skills["stat_calc_ok"].path)
     skill_file.write_text(skill_file.read_text(encoding="utf-8") + "\n# tampered\n", encoding="utf-8")

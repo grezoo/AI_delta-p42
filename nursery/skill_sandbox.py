@@ -100,6 +100,16 @@ class SkillSandbox:
             sbx_dir = Path(tmp_dir).resolve()
             code_path = sbx_dir / "skill_impl.py"
             req_path = sbx_dir / "sandbox_req.json"
+            numpy_dir = ""
+            if "numpy" in code:
+                try:
+                    import importlib.util
+
+                    spec = importlib.util.find_spec("numpy")
+                    if spec and spec.origin:
+                        numpy_dir = str(Path(spec.origin).resolve().parent.parent)
+                except Exception:
+                    numpy_dir = ""
             code_path.write_text(code, encoding="utf-8")
             req_path.write_text(
                 json.dumps(
@@ -107,6 +117,7 @@ class SkillSandbox:
                         "sandbox_dir": str(sbx_dir),
                         "code_path": str(code_path),
                         "max_mem_mb": self.max_mem_mb,
+                        "numpy_dir": numpy_dir,
                         "test_cases": [asdict(tc) for tc in cases],
                     },
                     ensure_ascii=False,
