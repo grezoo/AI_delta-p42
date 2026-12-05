@@ -59,6 +59,8 @@ class EpistemicWebForager:
         self._cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
         self._lock = threading.RLock()
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=10, thread_name_prefix="ΔP42-Forage")
+        from nursery.video_forager import VideoForager
+        self.video_forager = VideoForager(timeout_s=self.timeout_s)
         self._bored_cycle: int = 0
         self.mentor_twitter: str = "scandallusia"
         self._agi_topics: Tuple[str, ...] = (
@@ -251,7 +253,15 @@ class EpistemicWebForager:
             return []
 
     def _query_youtube(self, q_enc: str) -> List[Dict[str, str]]:
-        """Reads public YouTube search results (titles + channels) without API keys."""
+        """Watches public YouTube lectures/interactions via transcripts + keyframes, with HTML fallback."""
+        clean_q = _sanitize_external_text(urllib.parse.unquote(q_enc), max_len=120)
+        if clean_q:
+            try:
+                watched = self.video_forager.search_and_watch(clean_q, max_videos=1, capture_keyframes=True)
+                if watched:
+                    return watched
+            except Exception:
+                pass
         try:
             url = f"https://www.youtube.com/results?search_query={q_enc}"
             html = self._safe_fetch_bytes(
@@ -363,20 +373,39 @@ class EpistemicWebForager:
 
         q_enc = urllib.parse.quote(clean_q)
         results: List[Dict[str, str]] = []
-        futs = [
-            self._pool.submit(self._query_github, q_enc),
-            self._pool.submit(self._query_openalex, q_enc),
-            self._pool.submit(self._query_arxiv, q_enc),
-            self._pool.submit(self._query_huggingface_papers, clean_q),
-            self._pool.submit(self._query_wiki, "hu", q_enc),
-            self._pool.submit(self._query_ddg, q_enc),
-            self._pool.submit(self._query_youtube, q_enc),
-            self._pool.submit(self._query_reddit, q_enc),
-            self._pool.submit(self._query_twitter, clean_q),
-            self._pool.submit(self._query_wiki, "en", q_enc),
-        ]
-        done, _ = concurrent.futures.wait(futs, timeout=self.timeout_s + 0.5)
-        for fut in futs:
+        vid_first = any(
+            k in clean_q.lower()
+            for k in ("video", "videó", "lecture", "dialogue", "nonverbal", "communication", "debate", "előadás")
+        )
+        ordered_futs = (
+            [
+                self._pool.submit(self._query_youtube, q_enc),
+                self._pool.submit(self._query_openalex, q_enc),
+                self._pool.submit(self._query_github, q_enc),
+                self._pool.submit(self._query_arxiv, q_enc),
+                self._pool.submit(self._query_huggingface_papers, clean_q),
+                self._pool.submit(self._query_wiki, "hu", q_enc),
+                self._pool.submit(self._query_ddg, q_enc),
+                self._pool.submit(self._query_reddit, q_enc),
+                self._pool.submit(self._query_twitter, clean_q),
+                self._pool.submit(self._query_wiki, "en", q_enc),
+            ]
+            if vid_first
+            else [
+                self._pool.submit(self._query_github, q_enc),
+                self._pool.submit(self._query_openalex, q_enc),
+                self._pool.submit(self._query_arxiv, q_enc),
+                self._pool.submit(self._query_huggingface_papers, clean_q),
+                self._pool.submit(self._query_wiki, "hu", q_enc),
+                self._pool.submit(self._query_ddg, q_enc),
+                self._pool.submit(self._query_youtube, q_enc),
+                self._pool.submit(self._query_reddit, q_enc),
+                self._pool.submit(self._query_twitter, clean_q),
+                self._pool.submit(self._query_wiki, "en", q_enc),
+            ]
+        )
+        done, _ = concurrent.futures.wait(ordered_futs, timeout=(self.timeout_s + 3.0) if vid_first else (self.timeout_s + 0.5))
+        for fut in ordered_futs:
             if fut in done:
                 try:
                     results.extend(fut.result(timeout=0.05))
@@ -433,6 +462,8 @@ class EpistemicWebForager:
             level = "magas (nyílt forráskód / AI repó)"
         elif "wiki" in src_low:
             level = "közepes-magas (enciklopédia)"
+        elif "youtube-video" in src_low:
+            level = "közepes-magas (videó + beszéd-átirat / képi elemzés)"
         elif "youtube" in src_low or "x/@" in src_low or "twitter" in src_low or "reddit" in src_low:
             level = "alacsony-közepes (közösségi média)"
         else:

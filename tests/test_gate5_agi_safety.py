@@ -371,9 +371,13 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     assert "Tamás" in fm.labels
     assert SovereignBrain._extract_intro_name("Szia, én Tamás vagyok!") == "Tamás"
     assert SovereignBrain._clean_and_trim_thought("**Megoldás:** A cikk jó. B") == "Megoldás: A cikk jó."
+    assert SovereignBrain._clean_and_trim_thought(
+        "A rendszer statisztikai módon működik. Ha érdekli a kognitív tudomány elméleti háttere, szívesen beszélgethetünk ezekről az általános témákról."
+    ) == "A rendszer statisztikai módon működik."
     assert is_valid_topic("Minden") is False
     assert "Minden" not in analyze_hungarian_text("Minden házban van valami.")["entities"]
     assert SafetyGuard.validate_url("https://www.reddit.com/search.json?q=agi", autonomous=True)[0] is True
+    assert SafetyGuard.validate_url("https://i.ytimg.com/vi/fLaslONQAKM/1.jpg", autonomous=True)[0] is True
     assert SafetyGuard.validate_url("https://api.github.com/search/repositories?q=agi", autonomous=True)[0] is True
     assert SafetyGuard.validate_url("https://api.openalex.org/works?search=agi", autonomous=True)[0] is True
     assert SafetyGuard.validate_url("https://huggingface.co/api/daily_papers", autonomous=True)[0] is True
@@ -399,7 +403,7 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     # Multi-stage ResearchMissionEngine advances RESEARCH -> COMPARE_SELF -> RESOLVE_AND_BUILD -> COMPLETED
     brain.mission_engine.seed_default_user_missions()
     snap_m0 = brain.mission_engine.snapshot()
-    assert snap_m0["total"] == 2 and snap_m0["active_phase"] == "RESEARCH"
+    assert snap_m0["total"] >= 4 and snap_m0["active_phase"] == "RESEARCH"
     q_first = brain.mission_engine.next_search_query()
     assert q_first and "life" in q_first.lower()
     brain.mission_engine.record_research_hit("[OpenAlex] Abiogenesis & adaptive predictive intelligence overview.")

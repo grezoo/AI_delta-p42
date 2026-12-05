@@ -126,6 +126,36 @@ class ResearchMissionEngine:
             ),
             skill_goal="Kettős gondolkodási folyamat és partner modell-elemző képesség",
         )
+        self.add_mission(
+            mission_id="human_video_interaction_observation",
+            title="Tudás- és emberi interakciós videók elemzése -> viselkedésminták beépítése",
+            search_queries=[
+                "human social interaction nonverbal communication dialogue lecture",
+                "effective human conversation debate teaching cooperation video",
+                "emberi kommunikáció testbeszéd társas interakció előadás",
+            ],
+            objective=(
+                "Nézz és elemezz tudás- és emberi-interakciós videókat (felirat + képi kulcskockák), "
+                "tárd fel az emberi párbeszéd, érvelés és együttműködés mintáit, vesd össze a ΔP-42 működésével, "
+                "és építs interakció-elemző képességet!"
+            ),
+            skill_goal="Videó- és párbeszéd-alapú emberi interakció elemző",
+        )
+        self.add_mission(
+            mission_id="agi_programming_and_self_coding",
+            title="AGI programozás és autonóm önkódolás -> moduláris kódgeneráló képesség",
+            search_queries=[
+                "autonomous coding agent self-improving python AST synthesis",
+                "modular AGI software architecture program synthesis graph search",
+                "mesterséges intelligencia programozás önmódosító python architektúra",
+            ],
+            objective=(
+                "Tanulmányozz AGI programozási és autonóm kódgenerálási módszereket "
+                "(GitHub, tanulmányok, programozói videók), vesd össze a saját SkillSynthesizer működéseddel, "
+                "és fejlessz önálló Python kódtervező/ellenőrző képességet!"
+            ),
+            skill_goal="Moduláris Python kódtervező és AST-ellenőrző programozó segéd",
+        )
 
     def get_active_mission(self) -> Optional[ResearchMission]:
         with self._lock:

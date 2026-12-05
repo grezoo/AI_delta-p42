@@ -94,9 +94,10 @@ _BANK_DOMAINS: tuple[str, ...] = (
 )
 
 _ALLOWED_AUTONOMOUS_DOMAINS: tuple[str, ...] = (
-    "wikipedia.org", "wikimedia.org", "export.arxiv.org", "arxiv.org",
-    "api.duckduckgo.com", "duckduckgo.com", "www.youtube.com", "youtube.com",
-    "youtu.be", "x.com", "twitter.com", "www.reddit.com", "reddit.com", "old.reddit.com",
+    "wikipedia.org", "wikimedia.org", "commons.wikimedia.org", "export.arxiv.org", "arxiv.org",
+    "api.duckduckgo.com", "duckduckgo.com", "www.youtube.com", "youtube.com", "m.youtube.com",
+    "youtu.be", "youtube-nocookie.com", "i.ytimg.com", "ted.com", "www.ted.com", "ocw.mit.edu",
+    "x.com", "twitter.com", "www.reddit.com", "reddit.com", "old.reddit.com",
     "api.github.com", "github.com", "raw.githubusercontent.com",
     "api.openalex.org", "api.semanticscholar.org", "huggingface.co",
     "pubmed.ncbi.nlm.nih.gov", "pypi.org",

@@ -361,6 +361,9 @@ class DevAdvisorBridge:
         if self.enable_external_apis and self._within_rate_limit():
             prompt = (
                 f"Role: Advisory mentor for ΔP-42 AGI development ({req.purpose.value}).\n"
+                "Style rule: Respond strictly as direct scientific/engineering synthesis in Hungarian. "
+                "NEVER output customer-service boilerplate, polite offers to chat, or AI self-disclaimers "
+                "(forbidden phrases: 'Ha érdekli', 'szívesen beszélgetünk', 'szívesen segítek', 'általános témákról').\n"
                 f"Topic: {safe_topic}\nQuestion: {safe_q}\n"
             )
             if safe_err:
@@ -372,6 +375,8 @@ class DevAdvisorBridge:
                     resp = prov.ask(prompt)
                     if resp.ok:
                         resp.purpose = req.purpose.value
+                        if req.purpose != AdvisorPurpose.SKILL_REVIEW:
+                            resp.summary = self._strip_chatbot_boilerplate(resp.summary)
                         with self._lock:
                             self._cache[cache_key] = asdict(resp)
                             self._save_cache()
@@ -386,6 +391,18 @@ class DevAdvisorBridge:
                 error_context=safe_err,
             )
         )
+
+    @staticmethod
+    def _strip_chatbot_boilerplate(text: str) -> str:
+        """Removes canned assistant sign-offs ('Ha érdekli...', 'szívesen beszélgetünk...') cleanly."""
+        if not text:
+            return ""
+        cleaned = re.sub(
+            r"(?i)(?:\s*(?:Ha\s+érdekli|Szívesen\s+segítek|Szívesen\s+beszélget(?:ünk|hetünk)|Bármiben\s+segíthetek)[^.!?\n]*[.!?]?)+",
+            "",
+            text,
+        ).strip()
+        return cleaned or text.strip()
 
     def _select_providers(self, req: AdvisorRequest) -> List[Any]:
         pref = (req.preferred_advisor or "auto").lower()
