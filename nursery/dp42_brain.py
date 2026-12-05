@@ -1413,7 +1413,7 @@ class SovereignBrain:
                 pre_cycle_h = self._compute_cognitive_health_score()
                 thought = ""
                 thought_source = "local_gguf"
-                if self._llm is not None:
+                if self._llm is not None or self.dev_advisor_bridge.enable_external_apis:
                     use_external_puzzle = bool(
                         is_complex
                         and len(text_in) >= 320
@@ -1509,7 +1509,7 @@ class SovereignBrain:
                                 thought = cand_fast
                                 thought_source = f"advisor_{adv_fast.provider}"
 
-                    if not thought:
+                    if not thought and self._llm is not None:
                         no_think_suffix = "\n/no_think" if (self._gguf_path and "qwen3" in self._gguf_path.name.lower()) else ""
                         gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
                             520 if is_complex else (160 if reason == "text_input" else 110)
