@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import threading
 from typing import Dict, List
+
+from nursery.concept_graph import _STOPWORDS
 
 DEFAULT_VOCAB_FILE = Path(__file__).resolve().parent.parent / "data" / "synapses" / "dp42_vocab.json"
 
@@ -32,14 +35,17 @@ class VocabLearner:
         try:
             self.vocab_path.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
-                self.vocab_path.write_text(json.dumps(self.terms, ensure_ascii=False, indent=2), encoding="utf-8")
+                txt = json.dumps(self.terms, ensure_ascii=False, indent=2)
+            tmp = self.vocab_path.with_name(f".{self.vocab_path.name}.{threading.get_ident()}.tmp")
+            tmp.write_text(txt, encoding="utf-8")
+            os.replace(tmp, self.vocab_path)
         except Exception:
             pass
 
     def learn_from_text(self, text: str, source: str = "dialogue") -> List[str]:
         if not text:
             return []
-        words = re.findall(r"[a-záéíóöőúüű]{5,}", text.lower())
+        words = [w for w in re.findall(r"[a-záéíóöőúüű]{5,}", text.lower()) if w not in _STOPWORDS]
         bigrams = [f"{words[i]} {words[i+1]}" for i in range(len(words) - 1)]
         newly_learned: List[str] = []
         with self._lock:

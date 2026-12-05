@@ -23,11 +23,11 @@ input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#
 <h4>P42 FEJLESZTÉS Kérései:</h4><pre id="reqs"></pre></div></div>
 <script>
 async function poll(){try{const r=await fetch('/api/state');const d=await r.json();
-document.getElementById('tele').innerText=JSON.stringify({tick:d.tick,theta:d.theta_deg,delta_p:d.delta_p,goal:d.active_goal,beta:d.beta_synesthesia,T:d.language_temperature,cortex:d.cortex_status,bus:d.bus_packets,vis:d.visual_percept},null,2);
+document.getElementById('tele').innerText=JSON.stringify({tick:d.tick,theta:d.theta_deg,delta_p:d.delta_p,goal:d.active_goal,topic:d.active_topic,wm:d.working_memory,delta_th:d.thalamus_delta,causal:d.causal_links,critique:d.last_critique,audio:d.acoustic_event,beta:d.beta_synesthesia,T:d.language_temperature,cortex:d.cortex_status,bus:d.bus_packets,vis:d.visual_percept},null,2);
 document.getElementById('thought').innerText=d.latest_thought||'';
 document.getElementById('epi').innerText=(d.epistemic_query?d.epistemic_query+' — ':'')+(d.epistemic_summary||'');
 document.getElementById('reqs').innerText=(d.dev_requests||[]).join('\\n')||'nincs';
-document.getElementById('cam').src='/api/cam.jpg?t='+Date.now();}catch(e){}}
+document.getElementById('cam').src='/api/cam.jpg?t='+Date.now();}catch(e){}finally{setTimeout(poll,450);}}
 async function send(){const t=document.getElementById('msg').value;if(!t)return;
 await fetch('/api/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
 document.getElementById('msg').value='';}
@@ -35,7 +35,7 @@ async function taste(sweet,salty,sour,bitter,umami){
 await fetch('/api/taste',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sweet,salty,sour,bitter,umami})});}
 async function topic(name){
 await fetch('/api/topic',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:name})});}
-setInterval(poll,400);poll();
+poll();
 </script></body></html>"""
 
 
@@ -88,10 +88,25 @@ class BrainDashboardServer:
                     self.end_headers()
                     self.wfile.write(body)
 
+            def _read_json(self) -> Optional[Dict[str, Any]]:
+                try:
+                    raw_len = self.headers.get("Content-Length", "0")
+                    n = max(0, min(65536, int(raw_len)))
+                    raw = self.rfile.read(n).decode("utf-8") if n else "{}"
+                    obj = json.loads(raw or "{}")
+                    return obj if isinstance(obj, dict) else {}
+                except Exception:
+                    return None
+
             def do_POST(self) -> None:
+                data = self._read_json()
+                if data is None:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":false,"error":"invalid_json"}')
+                    return
                 if self.path == "/api/say":
-                    n = int(self.headers.get("Content-Length", "0"))
-                    data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
                     txt = str(data.get("text", "")).strip()
                     if txt and parent.on_say:
                         parent.on_say(txt)
@@ -100,8 +115,6 @@ class BrainDashboardServer:
                     self.end_headers()
                     self.wfile.write(b'{"ok":true}')
                 elif self.path == "/api/taste":
-                    n = int(self.headers.get("Content-Length", "0"))
-                    data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
                     vec = [float(data.get(k, 0.0)) for k in ("sweet", "salty", "sour", "bitter", "umami")]
                     if parent.on_taste:
                         parent.on_taste(vec)
@@ -110,8 +123,6 @@ class BrainDashboardServer:
                     self.end_headers()
                     self.wfile.write(b'{"ok":true}')
                 elif self.path == "/api/topic":
-                    n = int(self.headers.get("Content-Length", "0"))
-                    data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
                     t_name = str(data.get("topic", "")).strip()
                     if t_name and parent.on_topic:
                         parent.on_topic(t_name)

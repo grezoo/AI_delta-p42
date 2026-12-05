@@ -3,21 +3,38 @@
 from __future__ import annotations
 
 from collections import deque
+import re
 from typing import Deque, Tuple
 
-_POS_WORDS = ("köszön", "szuper", "jó", "ügyes", "remek", "kíváncsi", "örül", "szeret", "szép", "érdekes", "brávó")
-_NEG_WORDS = ("szar", "rossz", "hiba", "elbasz", "ideges", "fáj", "szomorú", "unom", "harag", "baj", "lassú")
+_POS_WORDS = ("köszön", "szuper", "jó", "ügyes", "remek", "kíváncsi", "örül", "szeret", "szép", "érdekes", "brávó", "kiváló")
+_NEG_WORDS = ("szar", "rossz", "hiba", "elbasz", "ideges", "fáj", "szomorú", "unom", "harag", "baj", "lassú", "dühös")
 _URGENT_WORDS = ("gyors", "azonnal", "figyelj", "miért", "segíts", "fontos", "stop")
+_NEGATORS = frozenset({"nem", "ne", "sem", "nincs", "soha"})
 
 
 def analyze_partner_emotion(text: str) -> Tuple[str, float]:
-    """Maps Hungarian partner text into (emotion_label, valence in [-1, 1])."""
+    """Word-boundary & negation-aware Hungarian emotion appraisal."""
     if not text:
         return "semleges", 0.0
-    low = text.lower()
-    pos = sum(1 for w in _POS_WORDS if w in low)
-    neg = sum(1 for w in _NEG_WORDS if w in low)
-    urg = sum(1 for w in _URGENT_WORDS if w in low)
+    tokens = re.findall(r"[a-záéíóöőúüű]+", text.lower())
+    pos = 0
+    neg = 0
+    urg = sum(1 for tok in tokens if any(tok.startswith(u) for u in _URGENT_WORDS))
+
+    for i, tok in enumerate(tokens):
+        negated = any(tokens[j] in _NEGATORS for j in range(max(0, i - 2), i))
+        is_pos = any(tok.startswith(p) for p in _POS_WORDS)
+        is_neg = any(tok == n or (len(n) >= 4 and tok.startswith(n)) for n in _NEG_WORDS)
+        if is_pos:
+            if negated:
+                neg += 1
+            else:
+                pos += 1
+        elif is_neg:
+            if negated:
+                pos += 1
+            else:
+                neg += 1
 
     val = float(max(-1.0, min(1.0, 0.35 * pos - 0.45 * neg)))
     if neg > pos:

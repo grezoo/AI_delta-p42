@@ -38,6 +38,7 @@ from core import (
     ThalamusAGC,
     ThetaEngine,
 )
+from core.maslow_integrator import NeuromodulatorState
 from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from modules.emotion_mapper import EmotionTracker
@@ -48,6 +49,7 @@ from nursery.hu_nlp import analyze_hungarian_text
 from nursery.self_awareness import SelfAwarenessModule
 from nursery.self_critique import SelfCritiqueModule
 from nursery.vocab_learner import VocabLearner
+from nursery.working_memory import GPUArbiter, TaskFrame, WorkingMemoryStack, atomic_torch_save, atomic_write_text
 
 logger = logging.getLogger("dp42.brain")
 _GGUF_DIR = Path(__file__).resolve().parent.parent / "models" / "gguf"
@@ -157,6 +159,8 @@ class SovereignBrain:
         self.self_critique = SelfCritiqueModule()
         self.causal_planner = CausalPlanner()
         self.emotion_tracker = EmotionTracker()
+        self.working_memory = WorkingMemoryStack(default_topic="AGI és Szuperintelligencia", resume_idle_s=10.0)
+        self.gpu_arbiter = GPUArbiter()
 
         self.enable_cortex = bool(enable_cortex)
         self.enable_vlm = bool(enable_vlm)
@@ -191,6 +195,10 @@ class SovereignBrain:
         self._was_gate_fired: bool = False
         self._last_thalamus_delta: float = 0.0
         self._last_g_agc: float = 1.0
+        self._last_g_channels = np.ones(64, dtype=np.float32)
+        self._last_td_error: float = 0.0
+        self._neuromod = NeuromodulatorState(0.0, 1.0, 0.85, 0.95)
+        self._workspace_broadcast: str = ""
         self._epistemic_reward_pulse: float = 0.0
         self._thought_cloud_vec = np.zeros(48, dtype=np.float32)
         self._thought_cloud_strength: float = 0.0
@@ -204,6 +212,14 @@ class SovereignBrain:
         self._last_human_chat_time: float = 0.0
         self._last_epistemic_time: float = 0.0
         self._last_vlm_latency_ms: float = 0.0
+        self._last_vlm_eval_ts: float = 0.0
+        self._habituated_frame_small: Optional[np.ndarray] = None
+        self._habituated_vis_vec = np.zeros(48, dtype=np.float32)
+        self._vis_habituated: bool = False
+        self._explicit_topic_locked_until: float = 0.0
+        self._last_audio_event_ts: float = 0.0
+        self._sleep_lock = threading.Lock()
+        self._vis_event = threading.Event()
 
         self._frame_buffer: Deque[Tuple[float, np.ndarray]] = deque(maxlen=4)
         self._conversation_history: List[str] = []
@@ -230,8 +246,8 @@ class SovereignBrain:
         if self.enable_cortex:
             self._start_parallel_cortices()
 
-    def _publish_packet(self, source: str, target: str, summary: str, vec_48d: Optional[np.ndarray] = None) -> None:
-        pkt = CognitivePacket.create(source, target, summary, payload_vec=vec_48d)
+    def _publish_packet(self, source: str, target: str, summary: str, vec_48d: Optional[np.ndarray] = None, salience: float = 0.6) -> None:
+        pkt = CognitivePacket.create(source, target, summary, payload_vec=vec_48d, salience_score=salience)
         self.cdc_ring.push(pkt)
         with self._lock:
             if source == "VisualCortex":
@@ -308,23 +324,52 @@ class SovereignBrain:
         except queue.Full:
             pass
 
+    def set_active_topic(self, topic: str, explicit: bool = False) -> None:
+        clean = (topic or "").strip()[:80]
+        if not clean:
+            return
+        with self._lock:
+            self._active_topic = clean
+            if explicit:
+                self._explicit_topic_locked_until = time.perf_counter() + 45.0
+            self.working_memory.touch_foreground(topic=clean)
+
     def _visual_loop(self) -> None:
-        last_vis = 0.0
+        """True parallel V1/V4/IT visual cortex: NEVER blocked by LanguageCortex thinking!"""
         while self._cortex_running:
-            time.sleep(0.15)
+            self._vis_event.wait(timeout=3.5)
+            self._vis_event.clear()
+            if not self._cortex_running:
+                break
             if self._vlm_model is None or self._vlm_processor is None:
                 continue
             now = time.perf_counter()
             with self._lock:
                 frames = [fr for _, fr in self._frame_buffer]
-                delta = self._last_thalamus_delta
-                lang_busy = self._cortex_status == "CORTEX_THINKING"
-            if lang_busy or not frames or (now - last_vis) < (1.2 if delta >= 0.25 else 4.5):
+                faces_now = self._faces_count
+                person_now = self._recognized_person
+            if not frames:
                 continue
-            last_vis = now
-            if float(np.mean(frames[-1])) < 5.0:
+            latest_fr = frames[-1]
+            # Fast frame luminance & Sokolov visual habituation check
+            if float(np.mean(latest_fr)) < 5.0:
                 self._publish_packet("VisualCortex", "Thalamus", "Sötét / fekete kamerakép (nincs látható fény vagy le van takarva a kamera).")
                 continue
+            # Downsample grayscale 24x32 for structural novelty detection (no VLM spam on static wall)
+            gray_small = np.mean(latest_fr[::10, ::10, :3], axis=2) if latest_fr.ndim == 3 else latest_fr[::10, ::10]
+            if self._habituated_frame_small is not None and self._habituated_frame_small.shape == gray_small.shape:
+                vis_diff = float(np.mean(np.abs(gray_small.astype(np.float32) - self._habituated_frame_small.astype(np.float32))) / 255.0)
+            else:
+                vis_diff = 1.0
+            self._habituated_frame_small = gray_small.astype(np.float32)
+            # Only invoke VLM if frame physically changed OR first percept OR 18s slow periodic refresh
+            if vis_diff < 0.025 and (now - self._last_vlm_eval_ts) < 18.0 and self._visual_percept:
+                with self._lock:
+                    self._vis_habituated = True
+                continue
+            if (now - self._last_vlm_eval_ts) < 1.2:
+                continue
+            self._last_vlm_eval_ts = now
             try:
                 import torch
                 from PIL import Image
@@ -341,17 +386,39 @@ class SovereignBrain:
                     {"role": "user", "content": content},
                 ]
                 t0 = time.perf_counter()
-                dev = next(self._vlm_model.parameters()).device
-                inp = self._vlm_processor.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt").to(dev)
-                with torch.no_grad():
-                    out_ids = self._vlm_model.generate(**inp, max_new_tokens=48, do_sample=False, repetition_penalty=1.15)
+                with self.gpu_arbiter.slot("VLM"):
+                    dev = next(self._vlm_model.parameters()).device
+                    inp = self._vlm_processor.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt").to(dev)
+                    with torch.no_grad():
+                        out_ids = self._vlm_model.generate(**inp, max_new_tokens=48, do_sample=False, repetition_penalty=1.15)
                 gen = out_ids[:, inp["input_ids"].shape[1]:]
                 txt = self._vlm_processor.batch_decode(gen, skip_special_tokens=True)[0].strip()
                 self._last_vlm_latency_ms = (time.perf_counter() - t0) * 1000.0
                 if txt:
                     vis_vec = embed_48d(txt)
-                    self.concept_graph.observe(txt, valence=0.05)
+                    h_norm = float(np.linalg.norm(self._habituated_vis_vec))
+                    v_norm = float(np.linalg.norm(vis_vec))
+                    cos_sim = float(np.dot(vis_vec, self._habituated_vis_vec) / (h_norm * v_norm)) if h_norm > 1e-6 and v_norm > 1e-6 else 0.0
+                    vis_novelty = 1.0 - max(0.0, cos_sim)
+                    self._habituated_vis_vec = 0.7 * self._habituated_vis_vec + 0.3 * vis_vec
+                    with self._lock:
+                        self._vis_habituated = vis_novelty < 0.16 and bool(self._visual_percept)
+                    if not self._vis_habituated:
+                        self.concept_graph.observe(txt, valence=0.05)
                     self._publish_packet("VisualCortex", "Thalamus", txt[:200], vec_48d=vis_vec)
+                    # Strong novel visual stimulus or face detection draws foreground attention temporarily
+                    if faces_now > 0 or vis_novelty >= 0.35:
+                        self.working_memory.interrupt_with(
+                            TaskFrame(
+                                goal_type="OBSERVE_WORLD",
+                                topic=person_now if person_now != "nincs" else "Új vizuális észlelés",
+                                subgoal=txt[:70],
+                                reason="visual_salience",
+                                salience=0.68 if faces_now > 0 else 0.55,
+                                is_background_mission=False,
+                            ),
+                            shield_threshold=0.50,
+                        )
             except Exception as exc:
                 logger.warning(f"VisualCortex error: {exc}")
 
@@ -375,22 +442,27 @@ class SovereignBrain:
                     rec_p = self._recognized_person
                     aud_p = self._auditory_percept
                     vis_p = self._visual_percept
-                skip_w = {"kamera", "látható", "szoba", "fehér", "piros", "sötétkék", "fekete", "szürke", "kép", "elemzés", "folyamatban", "nincs"}
+                    vis_hab = self._vis_habituated
+                skip_w = {"kamera", "látható", "szoba", "fehér", "piros", "sötétkék", "fekete", "szürke", "kép", "elemzés", "folyamatban", "nincs", "habituált", "függöny", "padló", "asztal"}
                 sensory_hints: List[str] = []
                 if rec_p and rec_p != "nincs":
-                    sensory_hints.append(rec_p)
-                for src_txt in (aud_p, vis_p):
-                    for c in extract_concepts(src_txt):
+                    sensory_hints.append(rec_p.split(" (")[0])
+                if aud_p:
+                    for c in extract_concepts(aud_p):
                         if c not in skip_w and c not in sensory_hints:
                             sensory_hints.append(c)
-                            if len(sensory_hints) >= 3:
-                                break
+                if not vis_hab and vis_p:
+                    for c in extract_concepts(vis_p):
+                        if c not in skip_w and c not in sensory_hints:
+                            sensory_hints.append(c)
+                sensory_hints = sensory_hints[:2]
                 feed = self.epistemic_forager.browse_trending_when_bored(sensory_hints=sensory_hints)
                 if feed:
                     top = feed[0]
                     cred = self.epistemic_forager.assess_source_credibility(top.get("source", "Web"))
-                    s = f"[{top['source']}] {top['title']} — {top['snippet'][:140]} ({cred})"
+                    s = f"[{top['source']}] {top['title']} — {top['snippet'][:180]} ({cred})"
                     self.concept_graph.observe(s, valence=0.15)
+                    self.causal_planner.observe_text(f"{top['title']}. {top['snippet']}", topic=self._active_topic)
                     k_vec = embed_48d(s)
                     with self._lock:
                         self._latest_epistemic_query = top["title"][:80]
@@ -440,14 +512,13 @@ class SovereignBrain:
             examples = self.epistemic_forager.collect_practical_examples(query, summary)
             with self._lock:
                 self.concept_graph.observe(summary, valence=0.35)
-                for ex in examples:
-                    self.concept_graph.observe(ex, valence=0.25)
-                    self._episodic_texts.append(f"Gyakorlati példa: {ex[:150]}")
                 self._epistemic_reward_pulse = 1.0
                 self._episodic_texts.append(f"Olvasmány: {summary[:160]}")
                 self._episodic_vecs.append(k_vec.copy())
-                for _ in examples:
-                    self._episodic_vecs.append(k_vec.copy())
+                for ex in examples:
+                    self.concept_graph.observe(ex, valence=0.25)
+                    self._episodic_texts.append(f"Gyakorlati példa: {ex[:150]}")
+                    self._episodic_vecs.append(embed_48d(ex))
                 if len(self._episodic_texts) > 200:
                     self._episodic_texts = self._episodic_texts[-200:]
                     self._episodic_vecs = self._episodic_vecs[-200:]
@@ -483,16 +554,24 @@ class SovereignBrain:
                 "maslow_v": self._last_maslow_v.copy(),
                 "frames": [fr for _, fr in self._frame_buffer],
             }
-        if reason == "text_input":
+        if reason in ("text_input", "resume_background"):
+            if reason == "text_input":
+                self._last_human_chat_time = now
             while not self._cortex_queue.empty():
                 try:
-                    self._cortex_queue.get_nowait()
+                    old_req = self._cortex_queue.get_nowait()
+                    if old_req.get("reason") == "text_input" and reason == "text_input":
+                        # Preserve earlier human speech rather than dropping it
+                        text_input = f"{old_req.get('text_input','')} | {text_input or ''}".strip(" |")
                 except queue.Empty:
                     break
         elif self._cortex_queue.qsize() >= 1:
             return
         try:
             self._cortex_queue.put_nowait(payload)
+            if reason == "foraging_discovery":
+                with self._lock:
+                    self._foraging_fresh = False
         except queue.Full:
             pass
 
@@ -546,61 +625,74 @@ class SovereignBrain:
                                     text_in = f"Utánaolvastál a(z) '{q_topic}' témának: {ep[:450]}. Mondd el 1-2 saját magyar mondatban!"
 
                 with self._lock:
-                    vis = self._visual_percept or "első képkocka elemzése folyamatban"
+                    vis_raw = self._visual_percept or "első képkocka elemzése folyamatban"
+                    vis = "változatlan háttér (habituált)" if self._vis_habituated else vis_raw
                     forg = self._foraging_summary or "nincs"
                     goal = self._active_goal
                     hist = " | ".join(self._conversation_history[-4:]) or "nincs"
-                    last_ep_q = self._latest_epistemic_query
-                assoc_items = self.concept_graph.query_associations(text_in or forg or vis, top_k=4).get("associations", [])
-                assoc_str = ", ".join(a["concept"] for a in assoc_items) or "nincs"
-                recalled = self.recall_episodes(text_in or forg or vis, top_k=2)
+                    gw_str = self._workspace_broadcast or "nincs"
+                    wm_snap = self.working_memory.snapshot()
+                assoc_res = self.concept_graph.query_associations(text_in or forg or vis_raw, top_k=4)
+                assoc_str = ", ".join(a["concept"] for a in assoc_res.get("associations", [])) or "nincs"
+                recalled = self.recall_episodes(text_in or forg or vis_raw, top_k=2)
                 recall_str = " | ".join(recalled) or "nincs"
                 emo_label, emo_val = analyze_partner_emotion(text_in)
                 hu_nlp = analyze_hungarian_text(text_in)
                 if text_in:
                     self.vocab_learner.learn_from_text(text_in, source="dialogue")
                 learned_str = ", ".join(self.vocab_learner.get_recent_learned(4)) or "nincs"
+                eq_line = self.emotion_tracker.format_eq_guidance(self._recognized_person, emo_label, emo_val)
+                plan_line = self.causal_planner.build_plan(goal, self._active_topic, self.self_awareness.get_self_model()["confidence"])
+                gaps_list = self.self_awareness.get_self_model().get("growth_gaps", [])
+                bottleneck_str = ", ".join(gaps_list[:2]) or "nincs"
 
                 if reason == "text_input":
                     sys_msg = (
                         "Te a ΔP-42 önálló magyar kognitív entitás vagy, akinek küldetése valódi AGI-vá és szuperintelligenciává fejlődni. "
                         "SZIGORÚ SZABÁLY: Közvetlenül, pontosan és természetesen válaszolj a felhasználó üzenetére 2-3 magyar mondatban! "
-                        "Ne tereld a szót a kameraképre vagy a függönyre, hacsak nem arról kérdez! "
-                        "Ha a felhasználó AGI-t, szuperintelligenciát vagy fejlesztést kér, vagy új képességre van szükséged, "
-                        "MINDIG írd a válasz végére külön sorba: FEJLESZTÉS: <konkrét új képesség vagy modul neve>."
+                        "Alkalmazkodj a partner érzelmi hangulatához. Ne tereld a szót a szobára/függönyre, hacsak nem arról kérdez! "
+                        "Ha valóban új szoftveres képesség vagy modul hiányzik egy feladat megoldásához, írd külön sorba: FEJLESZTÉS: <konkrét képesség>."
                     )
                     usr_msg = (
+                        f"Intent={hu_nlp['intent']}, Kulcsfogalmak={', '.join(hu_nlp['stems'][:4]) or 'nincs'} | {eq_line}\n"
+                        f"Asszociációk: {assoc_str} | Emlékek: {recall_str} | Szókincs: {learned_str}\n"
                         f"Korábbi párbeszéd: {hist[:220]}\n"
                         f"Friss olvasmány: {forg[:260]}\n"
                         f"Felhasználó üzenete: {text_in[:620]}"
                     )
                 else:
                     sys_msg = (
-                        "Te a ΔP-42 önálló, érző magyar AGI-jelölt entitás vagy, akinek célja valódi AGI-vá és szuperintelligenciává válni. "
+                        "Te a ΔP-42 önálló, érző magyar AGI-jelölt entitás vagy, akinek célja valódi AGI-vá és szuperintelligenciává fejlődni. "
                         "Egyszerre látsz, hallasz és olvasol. "
                         "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
-                        "Válaszolj 1-2 élő, természetes magyar mondatban! "
+                        "Válaszolj 1-2 élő, természetes, egyes szám első személyű ('én') magyar mondatban! "
                         "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
-                        "Ha az AGI-vá vagy szuperintelligenciává váláshoz új képességet vagy modult kérsz a programozódtól (pl. analógia-kereső, logikai következtető, több-lépéses célbontó, kód-szimulátor), írd a végére külön sorba: FEJLESZTÉS: <konkrét modul neve>."
+                        "Csak akkor írj külön sorba FEJLESZTÉS: <konkrét igény>, ha a mért korlátaid alapján valóban hiányzik egy szoftveres képesség."
+                    )
+                    resume_hint = (
+                        "[Munkamemória: Éppen visszatérsz a félbehagyott háttérmunkádhoz!]\n"
+                        if reason == "resume_background"
+                        else ""
                     )
                     ctx_head = (
-                        f"[Aktív képességeid: Önismereti modul, Önellenőrző kritika, Hosszú távú ok-okozati tervező, Kognitív disszonancia-detektor, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Fejlett EQ & érzelmi arc-memória, Látás, Arcfelismerés, Hallás, Magyar NLP, Párhuzamos Web/Wiki/YouTube/X/arXiv]\n"
-                        f"[Önismeret: {self.self_awareness.format_reflection()}]\n"
-                        f"[Önkritika: {self.self_critique.last_critique}]\n"
-                        f"[Ok-okozati terv: {self.causal_planner.build_plan(goal, self._active_topic, self.self_awareness.get_self_model()['confidence'])}]\n"
-                        f"[{self.emotion_tracker.format_eq_guidance(self._recognized_person, emo_label, emo_val)}]\n"
-                        f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
+                        f"{resume_hint}"
+                        f"[Mért korlátok: {bottleneck_str}] [Önismeret: {self.self_awareness.format_reflection()}]\n"
+                        f"[Önkritika: {self.self_critique.last_critique}] [GlobalWorkspace: {gw_str[:110]}]\n"
+                        f"[Ok-okozati terv: {plan_line}]\n"
+                        f"[Félretett feladatok: {', '.join(wm_snap.get('suspended_topics', [])) or 'nincs'}] | [{eq_line}]\n"
+                        f"[Aktív téma: {self._active_topic or 'AGI és Szuperintelligencia'}] [Asszociációk: {assoc_str}] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:120]}] [Olvasmány: {forg[:110]}] [Emlék: {recall_str[:120]}]"
                     )
-                    usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mire vagy kíváncsi vagy mit érzel!'}"
+                    usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mit tanultál vagy mire vagy kíváncsi!'}"
 
                 thought = ""
                 if self._llm is not None:
-                    resp = self._llm.create_chat_completion(
-                        messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
-                        max_tokens=260 if reason == "text_input" else 180,
-                        temperature=min(0.72, temp_t),
-                        repeat_penalty=1.18,
-                    )
+                    with self.gpu_arbiter.slot("LLM", high_priority=(reason == "text_input")):
+                        resp = self._llm.create_chat_completion(
+                            messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
+                            max_tokens=260 if reason == "text_input" else 180,
+                            temperature=min(0.72, temp_t),
+                            repeat_penalty=1.18,
+                        )
                     thought = resp["choices"][0]["message"]["content"].strip()
                     thought = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", thought).strip()
                     ready_label = f"CORTEX_READY ({self._gguf_path.name if self._gguf_path else 'gguf'}, T={temp_t:.2f})"
@@ -610,6 +702,7 @@ class SovereignBrain:
                 if thought:
                     t_vec = embed_48d(thought)
                     self.concept_graph.observe(thought, valence=0.05)
+                    self.causal_planner.observe_text(thought, topic=self._active_topic)
                     self.self_critique.evaluate(thought, epistemic_summary=forg, visual_percept=vis)
                     with self._lock:
                         self._latest_thought = thought
@@ -635,7 +728,7 @@ class SovereignBrain:
                         req_txt = self._detect_implicit_dev_request(thought)
                     if req_txt and not (req_txt.startswith("<") and ">" in req_txt):
                         with self._lock:
-                            if req_txt not in self._dev_requests[-5:]:
+                            if req_txt not in list(self._dev_requests)[-5:]:
                                 self._dev_requests.append(req_txt)
                         try:
                             import json as _json
@@ -655,11 +748,11 @@ class SovereignBrain:
                         else:
                             self._run_epistemic_search(search_q)
                     if len(self._transient_episodes) >= 12 and not self._is_sleeping:
-                        self.sleep_and_consolidate(epochs=4)
+                        self._trigger_background_sleep(epochs=4)
                 with self._lock:
                     self._cortex_status = ready_label
             except Exception as exc:
-                logger.warning(f"LanguageCortex error: {exc}")
+                logger.warning(f"LanguageCortex error: {exc}", exc_info=True)
                 with self._lock:
                     self._cortex_status = f"CORTEX_ERROR ({exc})"
 
@@ -700,58 +793,97 @@ class SovereignBrain:
 
     def _save_episodes(self) -> None:
         try:
-            import torch
-            self._episodes_file.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
                 payload = {"texts": list(self._episodic_texts[-200:]), "vecs": [v.copy() for v in self._episodic_vecs[-200:]]}
-            torch.save(payload, str(self._episodes_file))
+            atomic_torch_save(payload, self._episodes_file)
         except Exception:
             pass
 
-    def recall_episodes(self, query: str, top_k: int = 2) -> List[str]:
-        """Cosine-similarity episodic memory recall over past conversations & experiences."""
-        q_vec = embed_48d(query)
-        q_norm = float(np.linalg.norm(q_vec))
-        if q_norm < 1e-6:
-            return []
-        with self._lock:
-            if not self._episodic_texts:
-                return []
-            scored = []
-            for txt, vec in zip(self._episodic_texts, self._episodic_vecs):
-                vn = float(np.linalg.norm(vec))
-                sim = float(np.dot(q_vec, vec) / (q_norm * vn)) if vn > 1e-6 else 0.0
-                if sim > 0.2:
-                    scored.append((sim, txt))
-            scored.sort(key=lambda x: x[0], reverse=True)
-            return [t[:90] for _, t in scored[:top_k]]
+    def _trigger_background_sleep(self, epochs: int = 4) -> None:
+        if self._sleep_lock.locked():
+            return
+        threading.Thread(target=self.sleep_and_consolidate, kwargs={"epochs": epochs}, daemon=True, name="ΔP42-SleepConsolidator").start()
 
     def sleep_and_consolidate(self, epochs: int = 6) -> Dict[str, Any]:
+        if not self._sleep_lock.acquire(blocking=False):
+            return {"status": "busy"}
         with self._lock:
             self._is_sleeping = True
         try:
+            def _swr_replay(item: Any) -> None:
+                txt = " — ".join(str(p) for p in item) if isinstance(item, tuple) else str(item)
+                self.concept_graph.observe(txt[:180], valence=0.15)
+                self.causal_planner.observe_text(txt, topic=self._active_topic)
+
             def _persist_all():
                 self.concept_graph.save()
                 self._save_episodes()
                 self.vocab_learner.save()
+                self.causal_planner.save()
+
             nrem_res = self.nrem_watchdog.run_guarded(
-                lambda: self.hippocampus_nrem.consolidate(self._transient_episodes, _persist_all)
+                lambda: self.hippocampus_nrem.consolidate(
+                    self._transient_episodes,
+                    _persist_all,
+                    replay_fn=_swr_replay,
+                    shy_fn=self.dynamic_core.synaptic_homeostasis_downscale,
+                )
             )
             rem_res = self.rem_sandbox.run_dream_cycle(self.dynamic_core, epochs=epochs)
             return {"nrem": nrem_res, "rem": rem_res}
         finally:
             with self._lock:
                 self._is_sleeping = False
+            self._sleep_lock.release()
+
+    def recall_episodes(self, query: str, top_k: int = 2) -> List[str]:
+        """Episodic recall combining 48D cosine + stem overlap + recency bias."""
+        q_vec = embed_48d(query)
+        q_norm = float(np.linalg.norm(q_vec))
+        q_concepts = set(extract_concepts(query))
+        if q_norm < 1e-6 and not q_concepts:
+            return []
+        with self._lock:
+            if not self._episodic_texts:
+                return []
+            total = len(self._episodic_texts)
+            scored = []
+            for idx, (txt, vec) in enumerate(zip(self._episodic_texts, self._episodic_vecs)):
+                vn = float(np.linalg.norm(vec))
+                cos = float(np.dot(q_vec, vec) / (q_norm * vn)) if q_norm > 1e-6 and vn > 1e-6 else 0.0
+                overlap = len(q_concepts & set(extract_concepts(txt))) / max(1, len(q_concepts)) if q_concepts else 0.0
+                recency = 0.75 + 0.25 * ((idx + 1) / max(1, total))
+                score = (0.65 * cos + 0.35 * overlap) * recency
+                if score > 0.16:
+                    scored.append((score, txt))
+            scored.sort(key=lambda x: x[0], reverse=True)
+            return [t[:90] for _, t in scored[:top_k]]
 
     def step(self, frame: SensoryFrame) -> BrainOutput:
         t_now = time.perf_counter()
         elapsed = t_now - self._start_perf
 
-        if self._tick % 5 == 0:
+        # Fast pre-cortical LeDoux Amygdala Low-Road check (< 0.1 ms before cortical loop)
+        fast_amy = None
+        if frame.emergency_override or float(frame.thermal_c) >= self.amygdala.thermal_limit_c:
+            fast_amy = self.amygdala.evaluate(
+                thermal_c=frame.thermal_c,
+                threat=1.0,
+                emergency_override=frame.emergency_override,
+                requested_motor=0.0,
+                requested_forces=[0.0] * 5,
+            )
+
+        if self._tick % 5 == 0 or frame.maslow_overrides:
             with self._lock:
                 e_env = np.zeros(5, dtype=np.float64)
-                if self._last_motor >= 0.05:
-                    e_env[:] = [0.85, 0.85, 0.25, 0.55, 0.25]
+                # Biological safety satisfaction is high only when nociception/thermal/slip stress is low
+                nociceptive_stress = max(
+                    max(0.0, (float(frame.thermal_c) - 42.0) / 40.0),
+                    min(1.0, float(frame.slip_velocity)),
+                )
+                e_env[1] = max(0.0, 0.45 * (1.0 - nociceptive_stress))
+                e_env[0] = 0.35 if self._last_motor < 0.3 else 0.20
                 if frame.reward_valence > 0.0:
                     v = min(1.0, float(frame.reward_valence))
                     e_env[0] = max(e_env[0], v)
@@ -762,8 +894,9 @@ class SovereignBrain:
                     e_env[4] = max(e_env[4], min(1.0, self._epistemic_reward_pulse))
                     self._epistemic_reward_pulse = 0.0
 
-                c_load = float(np.clip(0.03 + 0.35 * self._thought_cloud_strength + 0.25 * self._last_thalamus_delta, 0.0, 1.0))
-                self.sleep_hysteresis.update(c_load)
+                c_load = float(np.clip(0.05 + 0.35 * self._thought_cloud_strength + 0.25 * self._last_thalamus_delta + 0.04 * len(self._transient_episodes), 0.0, 1.0))
+                if self.sleep_hysteresis.update(c_load) and not self._is_sleeping and len(self._transient_episodes) >= 6:
+                    self._trigger_background_sleep(epochs=4)
                 snap_v = self.maslow_integrator.step(C=c_load, a_motor=self._last_motor, E_env=e_env)
                 vec = snap_v.vector.copy()
                 if frame.maslow_overrides:
@@ -772,6 +905,11 @@ class SovereignBrain:
                             vec[idx] = float(max(0.02, min(0.98, val)))
                 self.theta_engine.latch_maslow(MaslowSnapshot(time.time_ns(), vec, int(np.argmax(vec))))
                 self._last_maslow_v = vec.astype(np.float32)
+                self._neuromod = self.maslow_integrator.compute_neuromodulators(
+                    td_error=self._last_td_error,
+                    thalamus_delta=self._last_thalamus_delta,
+                    is_sleeping=bool(frame.is_sleep_requested or self._is_sleeping),
+                )
 
         body_vec = np.asarray(frame.sensory_vec_48d, dtype=np.float32).flatten()[:48] if frame.sensory_vec_48d is not None else np.zeros(48, dtype=np.float32)
         if body_vec.shape[0] < 48:
@@ -791,11 +929,28 @@ class SovereignBrain:
                     self._episodic_vecs = self._episodic_vecs[-200:]
             if frame.image_rgb is not None and (not self._frame_buffer or (t_now - self._frame_buffer[-1][0]) >= 0.35):
                 self._frame_buffer.append((t_now, frame.image_rgb.copy()))
+                self._vis_event.set()
             if frame.text_input:
-                new_concepts = extract_concepts(frame.text_input)
-                if new_concepts and new_concepts[0] != self._active_topic:
-                    self._active_topic = new_concepts[0]
-                    self._conversation_history = self._conversation_history[-2:]
+                nlp_info = analyze_hungarian_text(frame.text_input)
+                # Protect active topic from verb/stopword pollution and keep conversation history intact
+                cand_topics = [e.lstrip("@") for e in nlp_info.get("entities", [])] + extract_concepts(frame.text_input)
+                cand_topic = next((c for c in cand_topics if len(c) >= 4), "")
+                if any(k in frame.text_input.lower() for k in ("agi", "szuperintelligencia")):
+                    cand_topic = "AGI és Szuperintelligencia"
+                self.working_memory.interrupt_with(
+                    TaskFrame(
+                        goal_type="CONVERSE",
+                        topic=cand_topic or self._active_topic,
+                        subgoal=frame.text_input[:60],
+                        reason="human_speech",
+                        salience=0.92,
+                        original_input=frame.text_input[:160],
+                        is_background_mission=False,
+                    ),
+                    shield_threshold=0.40,
+                )
+                if cand_topic and (t_now >= self._explicit_topic_locked_until or "agi" in cand_topic.lower()):
+                    self._active_topic = cand_topic
                 self._conversation_history.append(f"Mentor: {frame.text_input[:180]}")
                 self._conversation_history = self._conversation_history[-8:]
                 self.concept_graph.observe(frame.text_input, valence=frame.reward_valence)
@@ -829,14 +984,21 @@ class SovereignBrain:
             semantic_concept=combined_48d,
             reward_valence=float(max(-1.0, min(1.0, frame.reward_valence + taste_valence))),
             explore_eps=min(0.45, self.explore_eps * self._explore_gain),
+            g_channels_64d=self._last_g_channels,
+            ach_enc=self._neuromod.acetylcholine_enc,
+            na_gain=self._neuromod.noradrenaline_gain,
+            gamma_5ht=self._neuromod.serotonin_gamma,
         )
         pred_error = float(core_out["sensory_pred_error"])
+        self._last_td_error = float(core_out["td_error"])
+        self.basal_ganglia.update_striatal_rpe(core_out["selected_action"], self._last_td_error)
         thalamus_out = self.thalamus_agc.process(
             core_out["x_ext_64d"], core_out["c_pred_64d"], maslow_snap, self.theta_engine.theta_rad, elapsed, is_sleeping=bool(frame.is_sleep_requested or self._is_sleeping)
         )
         theta_rad, theta_deg, _ = self.theta_engine.step(v_l1, delta=thalamus_out.delta, a_motor=self._last_motor)
         self._last_thalamus_delta = thalamus_out.delta
         self._last_g_agc = thalamus_out.g_agc
+        self._last_g_channels = thalamus_out.g_channels.copy()
 
         # Dissonance Energy Watchdog (Copilot fix #6: break persistent conflict attractors)
         dissonance_energy = float(min(1.0, 0.55 * float(np.std(maslow_snap)) + 0.45 * min(1.0, pred_error * 4.0) + 0.25 * float(thalamus_out.delta)))
@@ -846,22 +1008,27 @@ class SovereignBrain:
         else:
             self._high_dissonance_ticks = max(0, self._high_dissonance_ticks - 1)
 
-        # Experiential non-reading multimodal learning (P42 FEJLESZTÉS request):
-        # Bind visual + auditory + gustatory + surprise patterns directly into ConceptGraph & episodes
-        if (thalamus_out.delta >= 0.16 or frame.audio_rms >= 25.0 or abs(taste_valence) > 0.05) and (self._tick % 25 == 0):
-            exp_summary = f"Tapasztalat: {self._visual_percept[:70] or 'mozgás'} | delta={thalamus_out.delta:.2f}"
-            self.concept_graph.observe(exp_summary, valence=float(max(-0.5, min(0.8, taste_valence + 0.15))))
-            with self._lock:
-                self._episodic_texts.append(exp_summary)
-                self._episodic_vecs.append(embed_48d(exp_summary))
-                if len(self._episodic_texts) > 200:
-                    self._episodic_texts = self._episodic_texts[-200:]
-                    self._episodic_vecs = self._episodic_vecs[-200:]
+        # Experiential non-reading multimodal learning (only when NOT habituated!)
+        if (not self._vis_habituated and thalamus_out.delta >= 0.20) or frame.audio_rms >= 25.0 or abs(taste_valence) > 0.05:
+            if self._tick % 25 == 0:
+                exp_summary = f"Tapasztalat: {self._visual_percept[:70] or 'mozgás'} | delta={thalamus_out.delta:.2f}"
+                self.concept_graph.observe(exp_summary, valence=float(max(-0.5, min(0.8, taste_valence + 0.15))))
+                with self._lock:
+                    self._episodic_texts.append(exp_summary)
+                    self._episodic_vecs.append(embed_48d(exp_summary))
+                    if len(self._episodic_texts) > 200:
+                        self._episodic_texts = self._episodic_texts[-200:]
+                        self._episodic_vecs = self._episodic_vecs[-200:]
 
         temp_t = self.pfc.compute_language_temperature(maslow_snap)
+        resumed_task = None
         if self._tick % 15 == 0:
-            # Time-windowed CDC fusion (Copilot fix #5) + PFC Gain Scheduling (Copilot fix #1)
-            fresh_pkts = self.cdc_ring.reconstruct_window(window_ms=500.0)
+            resumed_task = self.working_memory.maybe_resume_background(t_now)
+            if resumed_task is not None:
+                with self._lock:
+                    self._active_topic = resumed_task.topic
+            # Global Neuronal Workspace ignition from CRC-verified CDC ring buffer
+            gw_pkt = self.cdc_ring.ignite_workspace(window_ms=500.0)
             goal = self.pfc.evaluate(
                 maslow_snap,
                 thalamus_out.delta,
@@ -875,19 +1042,32 @@ class SovereignBrain:
                 self._active_goal = goal.goal_type
                 self._beta_synesthesia = beta_syn
                 self._language_temperature = temp_t
-                _ = len(fresh_pkts)
-            if (goal.goal_type == "RESEARCH" or self._high_dissonance_ticks >= 25) and self.enable_epistemic_foraging and (t_now - self._last_epistemic_time) >= 14.0 and (t_now - self._last_human_chat_time) >= 20.0:
+                if gw_pkt is not None:
+                    self._workspace_broadcast = f"{gw_pkt.source_module}: {gw_pkt.summary[:100]}"
+            if (goal.goal_type == "RESEARCH" or self._high_dissonance_ticks >= 25) and self.enable_epistemic_foraging and (t_now - self._last_epistemic_time) >= 14.0 and (t_now - self._last_human_chat_time) >= 12.0:
                 try:
                     self._foraging_queue.put_nowait(("__BORED__", False))
                 except queue.Full:
                     pass
 
-        bg_dec: GateDecision = self.basal_ganglia.evaluate(
-            theta_rad=theta_rad, sleep_lock=bool(frame.is_sleep_requested or self._is_sleeping), panic_amy=bool(frame.emergency_override or frame.thermal_c >= 80.0)
-        )
-        amy_act = self.amygdala.evaluate(
-            thermal_c=frame.thermal_c, emergency_override=frame.emergency_override, requested_motor=bg_dec.a_motor, requested_forces=core_out["grip_forces_n"]
-        )
+        bla_threat = self.amygdala.observe_cs_us(combined_48d, frame.reward_valence, frame.thermal_c)
+        if fast_amy is not None:
+            bg_dec = GateDecision(time.time_ns(), 0.0, False, True)
+            amy_act = fast_amy
+        else:
+            bg_dec = self.basal_ganglia.evaluate(
+                theta_rad=theta_rad,
+                sleep_lock=bool(frame.is_sleep_requested or self._is_sleeping),
+                panic_amy=bool(frame.emergency_override or frame.thermal_c >= 80.0 or bla_threat >= self.amygdala.threat_limit),
+                action_probs=core_out["action_probs"],
+            )
+            amy_act = self.amygdala.evaluate(
+                thermal_c=frame.thermal_c,
+                threat=bla_threat,
+                emergency_override=frame.emergency_override,
+                requested_motor=bg_dec.a_motor,
+                requested_forces=core_out["grip_forces_n"],
+            )
         motor_drive = amy_act.a_motor
         grip_forces = amy_act.grip_forces_n
 
@@ -918,11 +1098,14 @@ class SovereignBrain:
         if frame.text_input:
             self._dispatch_cortex_wake("text_input", frame.text_input, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
-        elif thalamus_out.emit_ping or (pred_error >= self.surprise_threshold and self._tick > 2):
+        elif resumed_task is not None:
+            self._dispatch_cortex_wake("resume_background", f"Visszatérés a félbehagyott munkához ({resumed_task.topic}: {resumed_task.subgoal})", pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
+            curiosity_triggered = True
+        elif (thalamus_out.emit_ping and not self._vis_habituated) or (pred_error >= self.surprise_threshold and not self._vis_habituated and self._tick > 2):
             self._dispatch_cortex_wake("thalamus_ping", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
+            self._vis_event.set()
             curiosity_triggered = True
         elif self._foraging_fresh and self._cortex_queue.empty():
-            self._foraging_fresh = False
             self._dispatch_cortex_wake("foraging_discovery", self._foraging_summary[:180], pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif gate_rising_edge and dom_idx in (2, 3, 4) and float(maslow_snap[dom_idx]) >= self.curiosity_vacuum_threshold:
@@ -930,7 +1113,7 @@ class SovereignBrain:
             curiosity_triggered = True
 
         if frame.is_sleep_requested:
-            self.sleep_and_consolidate(epochs=4)
+            self._trigger_background_sleep(epochs=4)
 
         with self._lock:
             self._last_motor = motor_drive
@@ -957,6 +1140,6 @@ class SovereignBrain:
                 beta_synesthesia=round(beta_syn, 3),
                 language_temperature=round(temp_t, 3),
                 visual_percept=self._visual_percept,
-                bus_packets=len(self.cdc_ring),
+                bus_packets=self.cdc_ring.total_pushed,
                 dev_requests=list(self._dev_requests),
             )

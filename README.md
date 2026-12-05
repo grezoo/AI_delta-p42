@@ -7,7 +7,7 @@
 [![Hardware: NVIDIA RTX 5070](https://img.shields.io/badge/Hardware-NVIDIA%20RTX%205070%20(12GB)-76B900?style=for-the-badge&logo=nvidia)](https://www.nvidia.com)
 [![CUDA: PyTorch 2.11+](https://img.shields.io/badge/CUDA-PyTorch%202.11%2B-EE4C2C?style=for-the-badge&logo=pytorch)](https://pytorch.org)
 [![Subcortical: 50 Hz Hard Loop](https://img.shields.io/badge/Subcortical%20Pacemaker-50%20Hz%20(20ms)-00f0ff?style=for-the-badge)]()
-[![Learnable Parameters: 52,630](https://img.shields.io/badge/Learnable%20Parameters-52%2C630%20CUDA%20Weights-a855f7?style=for-the-badge)]()
+[![Learnable Parameters: 43,152](https://img.shields.io/badge/Learnable%20Parameters-43%2C152%20CUDA%20Weights-a855f7?style=for-the-badge)]()
 [![Architecture Review: PASS](https://img.shields.io/badge/AI--Assisted%20Review-Groq%20120B%20(PASS)-00ff9d?style=for-the-badge)]()
 [![Zero-DB Persistence](https://img.shields.io/badge/Persistence-Direct%20PyTorch%20Tensors%20(Zero%20SQL)-ffaa00?style=for-the-badge)]()
 

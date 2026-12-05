@@ -38,6 +38,19 @@ def adapt_frame_brightness(bgr: np.ndarray, prev_gamma: float = 1.0) -> Tuple[np
     return out, gamma
 
 
+def _enqueue_bounded(q: "queue.Queue", item: object) -> None:
+    """Thread-safe bounded enqueue that drops oldest instead of raising queue.Full."""
+    if q.full():
+        try:
+            q.get_nowait()
+        except queue.Empty:
+            pass
+    try:
+        q.put_nowait(item)
+    except queue.Full:
+        pass
+
+
 class AudioEar:
     """Sensitive & Accurate Hungarian Microphone Ear (sounddevice + faster-whisper small/base)."""
 
@@ -74,6 +87,8 @@ class AudioEar:
             def cb(indata, frames, time_info, status):
                 nonlocal last_voice
                 if self.muted:
+                    self.current_rms = 0.0
+                    self.acoustic_event = "csend"
                     return
                 mono = np.tanh(indata[:, 0].copy() * self.mic_gain).astype(np.float32)
                 rms = float(np.sqrt(np.mean(mono * mono)))
@@ -112,10 +127,7 @@ class AudioEar:
                     )
                     txt = " ".join(s.text.strip() for s in segs if getattr(s, "no_speech_prob", 0.0) < 0.6).strip()
                     if txt:
-                        try:
-                            self.text_queue.put_nowait(txt)
-                        except queue.Full:
-                            pass
+                        _enqueue_bounded(self.text_queue, txt)
 
             self._stream = sd.InputStream(samplerate=self.sample_rate, channels=1, dtype="float32", callback=cb)
             self._stream.start()
@@ -166,36 +178,41 @@ class AudioMouth:
                 continue
             if self.ear is not None:
                 self.ear.muted = True
+                self.ear.current_rms = 0.0
+                self.ear.acoustic_event = "csend"
             try:
-                import av  # type: ignore
-                import edge_tts  # type: ignore
-                import sounddevice as sd  # type: ignore
+                spoke = False
+                try:
+                    import av  # type: ignore
+                    import edge_tts  # type: ignore
+                    import sounddevice as sd  # type: ignore
 
-                async def _synth() -> bytes:
-                    comm = edge_tts.Communicate(txt, "hu-HU-TamasNeural")
-                    chunks = []
-                    async for msg in comm.stream():
-                        if msg["type"] == "audio":
-                            chunks.append(msg["data"])
-                    return b"".join(chunks)
+                    async def _synth() -> bytes:
+                        comm = edge_tts.Communicate(txt, "hu-HU-TamasNeural")
+                        chunks = []
+                        async for msg in comm.stream():
+                            if msg["type"] == "audio":
+                                chunks.append(msg["data"])
+                        return b"".join(chunks)
 
-                mp3 = asyncio.run(_synth())
-                if mp3:
-                    container = av.open(io.BytesIO(mp3), format="mp3")
-                    frames = [f.to_ndarray().T for f in container.decode(audio=0)]
-                    sr = container.streams.audio[0].rate
-                    pcm = np.concatenate(frames, axis=0).astype(np.float32)
-                    sd.play(pcm, samplerate=sr, blocking=True)
-                    continue
-            except Exception:
-                pass
-            try:
-                import pyttsx3  # type: ignore
-                eng = pyttsx3.init()
-                eng.say(txt)
-                eng.runAndWait()
-            except Exception:
-                pass
+                    mp3 = asyncio.run(asyncio.wait_for(_synth(), timeout=6.0))
+                    if mp3:
+                        container = av.open(io.BytesIO(mp3), format="mp3")
+                        frames = [f.to_ndarray().T for f in container.decode(audio=0)]
+                        sr = container.streams.audio[0].rate
+                        pcm = np.concatenate(frames, axis=0).astype(np.float32)
+                        sd.play(pcm, samplerate=sr, blocking=True)
+                        spoke = True
+                except Exception:
+                    pass
+                if not spoke:
+                    try:
+                        import pyttsx3  # type: ignore
+                        eng = pyttsx3.init()
+                        eng.say(txt)
+                        eng.runAndWait()
+                    except Exception:
+                        pass
             finally:
                 if self.ear is not None:
                     self.ear.muted = False
@@ -218,10 +235,14 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
     brain = SovereignBrain(enable_cortex=True, enable_vlm=not no_vlm)
     say_q: "queue.Queue[str]" = queue.Queue(maxsize=16)
     taste_q: "queue.Queue[list]" = queue.Queue(maxsize=8)
+    def _on_topic(top: str) -> None:
+        brain.set_active_topic(top, explicit=True)
+        _enqueue_bounded(say_q, f"Új téma indítása: olvass utána a {top} témának, és mondd el a véleményedet!")
+
     dash = BrainDashboardServer(
-        on_say=lambda txt: say_q.put_nowait(txt),
-        on_taste=lambda vec: taste_q.put_nowait(vec),
-        on_topic=lambda top: say_q.put_nowait(f"Új téma indítása: olvass utána a {top} témának, és mondd el a véleményedet!"),
+        on_say=lambda txt: _enqueue_bounded(say_q, txt),
+        on_taste=lambda vec: _enqueue_bounded(taste_q, vec),
+        on_topic=_on_topic,
     )
     port = dash.start()
     print(f"ΔP-42 Live Dashboard: http://127.0.0.1:{port}")
@@ -244,42 +265,79 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             break
     if cap is None:
         cap = cv2.VideoCapture(camera_index)
-    prev_gray: Optional[np.ndarray] = None
-    prev_gamma: float = 1.0
     face_mem = FaceMemory()
-    recognized_person = "nincs"
     face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml") if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "data") else None
-    last_faces: list = []
+
+    zero_bgr = np.zeros((240, 320, 3), dtype=np.uint8)
+    cam_state = {
+        "bgr": zero_bgr,
+        "rgb": cv2.cvtColor(zero_bgr, cv2.COLOR_BGR2RGB),
+        "vis_48d": np.zeros(48, dtype=np.float32),
+        "motion": 0.0,
+        "faces": [],
+        "recognized_person": "nincs",
+    }
+    cam_running = True
+
+    def _camera_worker() -> None:
+        prev_gray: Optional[np.ndarray] = None
+        prev_gamma: float = 1.0
+        last_faces: list = []
+        rec_person = "nincs"
+        frame_i = 0
+        while cam_running:
+            ret, bgr = cap.read()
+            if not ret:
+                bgr = zero_bgr
+                time.sleep(0.03)
+            else:
+                bgr, prev_gamma = adapt_frame_brightness(bgr, prev_gamma)
+            vis_48d, prev_gray, motion = encode_visual_48d(bgr, prev_gray)
+            frame_i += 1
+            if frame_i % 3 == 0:
+                if face_cascade is not None:
+                    small_g = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (320, 240))
+                    last_faces = list(face_cascade.detectMultiScale(small_g, scaleFactor=1.15, minNeighbors=4, minSize=(24, 24)))
+                else:
+                    ycrcb = cv2.cvtColor(cv2.resize(bgr, (320, 240)), cv2.COLOR_BGR2YCrCb)
+                    mask = cv2.inRange(ycrcb, np.array([40, 133, 77], dtype=np.uint8), np.array([240, 173, 127], dtype=np.uint8))
+                    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    last_faces = [cv2.boundingRect(c) for c in cnts if cv2.contourArea(c) > 900][:3]
+                if len(last_faces) > 0 and frame_i % 15 == 0:
+                    fx, fy, fw, fh = last_faces[0]
+                    sx, sy = bgr.shape[1] / 320.0, bgr.shape[0] / 240.0
+                    crop = bgr[int(fy * sy):int((fy + fh) * sy), int(fx * sx):int((fx + fw) * sx)]
+                    rec_person = face_mem.identify_or_register(crop)
+                elif len(last_faces) == 0:
+                    rec_person = "nincs"
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            cam_state.update({
+                "bgr": bgr,
+                "rgb": rgb,
+                "vis_48d": vis_48d,
+                "motion": motion,
+                "faces": list(last_faces),
+                "recognized_person": rec_person,
+            })
+
+    cam_thread = threading.Thread(target=_camera_worker, daemon=True, name="ΔP42-CameraCapture")
+    cam_thread.start()
+
     t0 = time.perf_counter()
+    next_deadline = t0
+    last_jpg_ts = 0.0
     try:
         while True:
             t_tick = time.perf_counter()
             if max_seconds is not None and (t_tick - t0) >= max_seconds:
                 break
-            ret, bgr = cap.read()
-            if not ret:
-                bgr = np.zeros((240, 320, 3), dtype=np.uint8)
-            else:
-                bgr, prev_gamma = adapt_frame_brightness(bgr, prev_gamma)
-            vis_48d, prev_gray, motion = encode_visual_48d(bgr, prev_gray)
-            if int((t_tick - t0) * 50) % 5 == 0:
-                if face_cascade is not None:
-                    small_g = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (320, 240))
-                    last_faces = list(face_cascade.detectMultiScale(small_g, scaleFactor=1.15, minNeighbors=4, minSize=(24, 24)))
-                else:
-                    # Fallback YCrCb skin-region detector when CascadeClassifier is absent
-                    ycrcb = cv2.cvtColor(cv2.resize(bgr, (320, 240)), cv2.COLOR_BGR2YCrCb)
-                    mask = cv2.inRange(ycrcb, np.array([40, 133, 77], dtype=np.uint8), np.array([240, 173, 127], dtype=np.uint8))
-                    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                    last_faces = [cv2.boundingRect(c) for c in cnts if cv2.contourArea(c) > 900][:3]
-                if len(last_faces) > 0 and int((t_tick - t0) * 50) % 25 == 0:
-                    fx, fy, fw, fh = last_faces[0]
-                    sx, sy = bgr.shape[1] / 320.0, bgr.shape[0] / 240.0
-                    crop = bgr[int(fy * sy):int((fy + fh) * sy), int(fx * sx):int((fx + fw) * sx)]
-                    recognized_person = face_mem.identify_or_register(crop)
-                elif len(last_faces) == 0:
-                    recognized_person = "nincs"
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            snap_cam = dict(cam_state)
+            bgr = snap_cam["bgr"]
+            rgb = snap_cam["rgb"]
+            vis_48d = snap_cam["vis_48d"]
+            motion = float(snap_cam["motion"])
+            last_faces = snap_cam["faces"]
+            recognized_person = str(snap_cam["recognized_person"])
             txt_in = None
             try:
                 txt_in = say_q.get_nowait()
@@ -297,12 +355,16 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
             if out.latest_thought and out.latest_thought != last_spoken:
                 last_spoken = out.latest_thought
                 mouth.speak(out.latest_thought)
-            draw_bgr = bgr.copy()
-            if len(last_faces) > 0:
-                sx, sy = bgr.shape[1] / 320.0, bgr.shape[0] / 240.0
-                for (fx, fy, fw, fh) in last_faces:
-                    cv2.rectangle(draw_bgr, (int(fx * sx), int(fy * sy)), (int((fx + fw) * sx), int((fy + fh) * sy)), (0, 240, 255), 2)
-            _, jpg_buf = cv2.imencode(".jpg", draw_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            jpg_bytes: Optional[bytes] = None
+            if (t_tick - last_jpg_ts) >= 0.08:
+                last_jpg_ts = t_tick
+                draw_bgr = bgr.copy()
+                if len(last_faces) > 0:
+                    sx, sy = bgr.shape[1] / 320.0, bgr.shape[0] / 240.0
+                    for (fx, fy, fw, fh) in last_faces:
+                        cv2.rectangle(draw_bgr, (int(fx * sx), int(fy * sy)), (int((fx + fw) * sx), int((fy + fh) * sy)), (0, 240, 255), 2)
+                _, jpg_buf = cv2.imencode(".jpg", draw_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+                jpg_bytes = bytes(jpg_buf)
             dash.update_state(
                 {
                     "tick": out.tick,
@@ -318,19 +380,30 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "latest_thought": out.latest_thought,
                     "bus_packets": out.bus_packets,
                     "dev_requests": out.dev_requests,
-                    "active_topic": brain._active_topic,
+                    "active_topic": getattr(brain, "_active_topic", ""),
                     "self_model": brain.self_awareness.get_self_model(),
                     "last_critique": brain.self_critique.last_critique,
                     "causal_links": brain.causal_planner.stats()["causal_links"],
+                    "working_memory": brain.working_memory.snapshot() if hasattr(brain, "working_memory") else {},
+                    "sensory_pred_error": out.sensory_pred_error,
+                    "td_error": out.td_error,
+                    "thalamus_delta": out.thalamus_delta,
+                    "g_agc": out.g_agc,
+                    "maslow_v": out.maslow_v,
+                    "selected_action_name": out.selected_action_name,
                     "acoustic_event": ear.acoustic_event,
                     "motion": round(motion, 4),
                 },
-                cam_jpeg=bytes(jpg_buf),
+                cam_jpeg=jpg_bytes,
             )
-            dt = time.perf_counter() - t_tick
-            if dt < 0.02:
-                time.sleep(0.02 - dt)
+            next_deadline += 0.02
+            sleep_s = next_deadline - time.perf_counter()
+            if sleep_s > 0.0:
+                time.sleep(sleep_s)
+            elif sleep_s < -0.1:
+                next_deadline = time.perf_counter()
     finally:
+        cam_running = False
         mouth.stop()
         ear.stop()
         dash.stop()

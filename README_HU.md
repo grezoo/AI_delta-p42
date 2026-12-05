@@ -7,7 +7,7 @@
 [![Hardver: NVIDIA RTX 5070](https://img.shields.io/badge/Hardver-NVIDIA%20RTX%205070%20(12GB)-76B900?style=for-the-badge&logo=nvidia)](https://www.nvidia.com)
 [![CUDA: PyTorch 2.11+](https://img.shields.io/badge/CUDA-PyTorch%202.11%2B-EE4C2C?style=for-the-badge&logo=pytorch)](https://pytorch.org)
 [![Szubkortikális: 50 Hz Zárt Ciklus](https://img.shields.io/badge/Szubkortik%C3%A1lis%20Pacemaker-50%20Hz%20(20ms)-00f0ff?style=for-the-badge)]()
-[![Tanulható Paraméterek: 52,630](https://img.shields.io/badge/Tanulhat%C3%B3%20Param%C3%A9terek-52%2C630%20CUDA%20S%C3%BAly-a855f7?style=for-the-badge)]()
+[![Tanulható Paraméterek: 43,152](https://img.shields.io/badge/Tanulhat%C3%B3%20Param%C3%A9terek-43%2C152%20CUDA%20S%C3%BAly-a855f7?style=for-the-badge)]()
 [![Architektúra Audit: PASS](https://img.shields.io/badge/AI--T%C3%A1mogatott%20Review-Groq%20120B%20(PASS)-00ff9d?style=for-the-badge)]()
 [![Adatbázis-mentes Perzisztencia](https://img.shields.io/badge/Perzisztencia-K%C3%B6zvetlen%20PyTorch%20Tenzorok%20(Zero%20SQL)-ffaa00?style=for-the-badge)]()
 

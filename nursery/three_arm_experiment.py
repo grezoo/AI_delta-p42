@@ -24,28 +24,40 @@ def run_three_arm_experiment(steps: int = 240, seed: int = 42) -> Dict[str, floa
         target = 1 if step_idx < (steps // 2) else 2
         return 0.85 if action == target else -0.25
 
-    # Arm A: Active ΔP-42
+    # Arm A: Active ΔP-42 neural action-selection via DynamicNeuralCore + BasalGangliaGate
     core_a = DynamicNeuralCore(weights_path=None, device="cpu", seed=seed)
     maslow_a = MaslowIntegrator()
     theta_a = ThetaEngine()
     bg_a = BasalGangliaGate()
     a_scores = []
-    # Learned action preference modulated by STDP + dissonance drive
-    q_a = np.zeros(4, dtype=np.float64)
+    phase_vecs = [
+        np.concatenate([np.ones(24, dtype=np.float32), -np.ones(24, dtype=np.float32)]),
+        np.concatenate([-np.ones(24, dtype=np.float32), np.ones(24, dtype=np.float32)]),
+    ]
+    prev_r = 0.0
+    prev_act = 0
     for t in range(steps):
         if t % 5 == 0:
             snap = maslow_a.step(C=0.25, a_motor=0.1, E_env=np.zeros(5))
             theta_a.latch_maslow(snap)
         tr, td, _ = theta_a.step(V_l1=float(np.sum(maslow_a.v)), delta=0.1, a_motor=0.0)
-        dec = bg_a.evaluate(tr)
+        ctx = phase_vecs[0 if t < (steps // 2) else 1]
+        eps = 0.30 if t < 15 or abs(prev_r) < 0.1 or prev_r < 0.0 else 0.05
+        out = core_a.step(
+            maslow_v=maslow_a.v,
+            theta_deg=td,
+            semantic_concept=ctx,
+            reward_valence=prev_r,
+            explore_eps=eps,
+        )
+        bg_a.update_striatal_rpe(prev_act, out["td_error"])
+        dec = bg_a.evaluate(tr, action_probs=out["action_probs"])
         if td >= 19.5:
             theta_a.reset(14.8)
-        # Dissonance-driven exploration when reward drops
-        eps = 0.25 if float(np.max(q_a)) < 0.2 else 0.05
-        act = int(rng.integers(0, 4)) if rng.random() < eps else int(np.argmax(q_a))
+        act = int(dec.selected_channel) if (dec.go_winner and rng.random() >= eps) else int(out["selected_action"])
         r = env_reward(act, t)
-        q_a[act] = 0.70 * q_a[act] + 0.30 * r
-        core_a.step(maslow_v=maslow_a.v, theta_deg=td, reward_valence=r)
+        prev_r = r
+        prev_act = act
         a_scores.append(max(0.0, r))
     core_a.consolidate_rem(epochs=4)
 

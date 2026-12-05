@@ -194,3 +194,75 @@ def test_adaptive_brightness_and_self_awareness():
     assert res_sens and called_queries[0] == "macska"
     res_agi = forager.browse_trending_when_bored(sensory_hints=["macska"])
     assert res_agi and called_queries[1] in forager._agi_topics
+
+
+def test_human_brain_1to1_architecture(tmp_path):
+    from core import DynamicNeuralCore
+    from memory.hippocampus_nrem import HippocampusNREM
+    from modules.emotion_mapper import analyze_partner_emotion
+    from nursery.causal_planner import CausalPlanner
+    from nursery.working_memory import GPUArbiter, TaskFrame, WorkingMemoryStack
+
+    # 1. Working Memory Stack + Zeigarnik background task resumption
+    wm = WorkingMemoryStack(default_topic="AGI és Szuperintelligencia", resume_idle_s=0.05)
+    assert wm.foreground.topic == "AGI és Szuperintelligencia"
+    assert wm.interrupt_with(TaskFrame(goal_type="CONVERSE", topic="Kérdés", subgoal="teszt", salience=0.90))
+    assert wm.foreground.topic == "Kérdés"
+    assert "AGI és Szuperintelligencia" in wm.snapshot()["suspended_topics"]
+    import time
+    time.sleep(0.07)
+    resumed = wm.maybe_resume_background()
+    assert resumed is not None and resumed.topic == "AGI és Szuperintelligencia"
+
+    # 2. GPUArbiter yields cleanly between VLM & LLM
+    arb = GPUArbiter()
+    with arb.slot("LLM"):
+        pass
+    with arb.slot("VLM"):
+        pass
+
+    # 3. Negation- & word-boundary-aware partner emotion appraisal
+    lbl_neg, val_neg = analyze_partner_emotion("Ez nem jó, sőt elégedetlen vagyok.")
+    assert val_neg < 0.0 and ("elégedetlen" in lbl_neg or "feszült" in lbl_neg)
+    lbl_file, val_file = analyze_partner_emotion("Küldök egy fájlt neked.")
+    assert val_file == 0.0 and lbl_file == "nyugodt"
+
+    # 4. Persistent CausalPlanner + empirical outcome induction
+    c_path = tmp_path / "causal.json"
+    cp = CausalPlanner(causal_path=c_path)
+    cp.observe_text("A tiszta adat szükséges a pontos tervezéshez | A túlzott zaj hibát okoz")
+    cp.observe_outcome("AGI kutatás", "focus", "sikeres szintézis", 0.75)
+    cp.save()
+    cp2 = CausalPlanner(causal_path=c_path)
+    assert cp2.stats()["causal_links"] == cp.stats()["causal_links"] >= 2
+
+    # 5. Hippocampus NREM SWR replay + SHY synaptic downscaling + 43,152 synapses intact
+    core = DynamicNeuralCore(weights_path=tmp_path / "core_shy.pt", device="cpu")
+    assert core.count_synapses() == 43152
+    replayed = []
+    nrem = HippocampusNREM()
+    out_nrem = nrem.consolidate(
+        ["ep_swr_1", "ep_swr_2"],
+        persist_fn=core.save_weights,
+        replay_fn=replayed.append,
+        shy_fn=core.synaptic_homeostasis_downscale,
+    )
+    assert out_nrem["replayed_items"] == 2
+    assert replayed == ["ep_swr_1", "ep_swr_2"]
+
+    # 6. SovereignBrain topic protection against conversational verbs ('beszélsz')
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g2.pt",
+        weights_path=tmp_path / "w2.pt",
+        enable_cortex=False,
+        enable_epistemic_foraging=False,
+    )
+    try:
+        brain.step(SensoryFrame(text_input="Miről beszélsz most?"))
+        assert brain._active_topic != "beszélsz"
+        # Deque slice safety regression guard
+        with brain._lock:
+            brain._dev_requests.append("Teszt modul")
+            assert list(brain._dev_requests)[-5:] == ["Teszt modul"]
+    finally:
+        brain.stop()

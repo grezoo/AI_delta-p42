@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -20,6 +22,10 @@ _STOPWORDS = frozenset({
     "már", "még", "ezt", "azt", "ami", "aki", "ahol", "amikor", "miért", "hogyan",
     "milyen", "kell", "lehet", "tudok", "tudsz", "szia", "kérlek", "most", "itt",
     "ott", "meg", "fel", "be", "ki", "el", "rá", "is", "és", "de", "ha", "a", "az",
+    "beszélsz", "beszél", "beszélj", "mondsz", "mondd", "mondj", "gondolsz", "miről",
+    "erről", "arról", "velem", "nekem", "neked", "tudod", "látsz", "hallod", "szóval",
+    "téma", "témának", "témáról", "témát", "indítása", "vélemény", "véleményed",
+    "olvass", "keress", "nézz", "új", "jól", "igen", "persze", "nagyon", "kicsit",
     "the", "and", "for", "with", "that", "this", "from", "are", "was", "have",
 })
 
@@ -49,7 +55,11 @@ def extract_concepts(text: str) -> List[str]:
     for tok in raw_tokens:
         if tok in _STOPWORDS:
             continue
-        stem = re.sub(r"(ról|ről|ból|ből|nak|nek|val|vel|ban|ben|hoz|hez|höz|től|tól|kor|ért)$", "", tok)
+        stem = re.sub(
+            r"(okat|eket|öket|akat|ságok|ségek|ról|ről|ból|ből|nak|nek|val|vel|ban|ben|hoz|hez|höz|től|tól|kor|ért|edet|adat|sz|ok|ek|ök|ak)$",
+            "",
+            tok,
+        )
         if len(stem) < 3:
             stem = tok
         if stem not in seen and stem not in _STOPWORDS:
@@ -75,6 +85,7 @@ class ConceptGraph:
         self.eta_valence = float(eta_valence)
         self.decay = float(decay)
         self._lock = threading.RLock()
+        self._last_decay_ts: float = time.perf_counter()
 
         self.vocab: Dict[str, int] = {}
         self.inv_vocab: List[str] = []
@@ -110,9 +121,13 @@ class ConceptGraph:
             return []
         with self._lock:
             n = len(self.inv_vocab)
-            if n > 0:
-                self.W_assoc[:n, :n].mul_(self.decay)
-                self.node_salience[:n].mul_(self.decay)
+            now = time.perf_counter()
+            dt = now - self._last_decay_ts
+            if n > 0 and dt >= 0.5:
+                step_decay = float(self.decay ** min(15.0, dt))
+                self.W_assoc[:n, :n].mul_(step_decay)
+                self.node_salience[:n].mul_(step_decay)
+                self._last_decay_ts = now
             indices: List[int] = []
             for c in concepts:
                 idx = self._get_or_add_node(c)
@@ -198,7 +213,9 @@ class ConceptGraph:
                 "node_valence": self.node_valence[:n].clone(),
                 "node_salience": self.node_salience[:n].clone(),
             }
-        torch.save(payload, str(target))
+        tmp = target.with_name(f".{target.name}.{threading.get_ident()}.tmp")
+        torch.save(payload, str(tmp))
+        os.replace(tmp, target)
 
     def load(self, path: Optional[Path] = None) -> None:
         target = Path(path) if path else self.graph_path

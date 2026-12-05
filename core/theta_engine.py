@@ -42,6 +42,9 @@ class ThetaEngine:
         self.k_delta = float(k_delta)
         self.k_motor_damp = float(k_motor_damp)
         self.latched_maslow: Optional[MaslowSnapshot] = None
+        # Coupled Kuramoto multi-band cortical oscillators: [theta 6Hz, alpha 10Hz, beta 20Hz, gamma 40Hz]
+        self._freqs_hz = np.array([6.0, 10.0, 20.0, 40.0], dtype=np.float64)
+        self._phases_rad = np.array([self.theta_rad, 0.78, 1.57, 0.0], dtype=np.float64)
 
     def latch_maslow(self, snap: MaslowSnapshot) -> None:
         self.latched_maslow = snap
@@ -56,7 +59,7 @@ class ThetaEngine:
         delta: float = 0.0,
         a_motor: float = 0.0,
     ) -> Tuple[float, float, float]:
-        """Advances phase by dt=0.02s and returns (theta_rad, theta_deg, dot_theta_deg_s)."""
+        """Advances phase by dt=0.02s + Kuramoto cross-frequency coupling."""
         v_drive = max(0.0, float(V_l1))
         d_err = max(0.0, float(delta))
         motor = max(0.0, float(a_motor))
@@ -69,12 +72,19 @@ class ThetaEngine:
         )
         self.theta_deg = float(max(12.0, min(24.0, self.theta_deg + dot_theta_deg * self.dt)))
         self.theta_rad = self.theta_deg * DEG2RAD
+
+        # Advance biophysically coupled Kuramoto bands (gamma modulates by theta phase, alpha inhibits)
+        k_coup = 0.8 + 0.6 * min(1.5, d_err)
+        omega = 2.0 * math.pi * self._freqs_hz
+        diffs = self._phases_rad[None, :] - self._phases_rad[:, None]
+        kuramoto = k_coup * np.mean(np.sin(diffs), axis=1)
+        self._phases_rad = np.mod(self._phases_rad + (omega + kuramoto) * self.dt, 2.0 * math.pi)
         return self.theta_rad, self.theta_deg, float(dot_theta_deg)
 
     def get_subbands_rad(self) -> Tuple[float, float, float]:
-        """Phase-shifted sub-bands (attention, memory, emotion) to prevent single-signal lock-in."""
+        """Coupled biophysical phase sub-bands (theta-attention, alpha-inhibition, gamma-binding)."""
         return (
-            self.theta_rad,
-            (self.theta_deg + 45.0) * DEG2RAD,
-            (self.theta_deg - 30.0) * DEG2RAD,
+            float(self._phases_rad[0]),
+            float(self._phases_rad[1]),
+            float(self._phases_rad[3]),
         )

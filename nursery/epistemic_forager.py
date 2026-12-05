@@ -22,6 +22,7 @@ class EpistemicWebForager:
         self._seen_sensory: Deque[str] = deque(maxlen=40)
         self._cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
         self._lock = threading.RLock()
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="ΔP42-Forage")
         self._bored_cycle: int = 0
         self.mentor_twitter: str = "scandallusia"
         self._agi_topics: Tuple[str, ...] = (
@@ -213,16 +214,19 @@ class EpistemicWebForager:
 
         q_enc = urllib.parse.quote(clean_q)
         results: List[Dict[str, str]] = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
-            f_hu = pool.submit(self._query_wiki, "hu", q_enc)
-            f_en = pool.submit(self._query_wiki, "en", q_enc)
-            f_ddg = pool.submit(self._query_ddg, q_enc)
-            f_ax = pool.submit(self._query_arxiv, q_enc)
-            f_yt = pool.submit(self._query_youtube, q_enc)
-            f_tw = pool.submit(self._query_twitter, clean_q)
-            for fut in (f_hu, f_ddg, f_yt, f_tw, f_ax, f_en):
+        futs = [
+            self._pool.submit(self._query_wiki, "hu", q_enc),
+            self._pool.submit(self._query_ddg, q_enc),
+            self._pool.submit(self._query_youtube, q_enc),
+            self._pool.submit(self._query_twitter, clean_q),
+            self._pool.submit(self._query_arxiv, q_enc),
+            self._pool.submit(self._query_wiki, "en", q_enc),
+        ]
+        done, _ = concurrent.futures.wait(futs, timeout=self.timeout_s + 0.5)
+        for fut in futs:
+            if fut in done:
                 try:
-                    results.extend(fut.result(timeout=self.timeout_s + 0.5))
+                    results.extend(fut.result(timeout=0.05))
                 except Exception:
                     continue
 
@@ -232,31 +236,38 @@ class EpistemicWebForager:
         return results[:6]
 
     def browse_trending_when_bored(self, sensory_hints: Optional[List[str]] = None) -> List[Dict[str, str]]:
-        """Priority 1: search what P42 currently sees/hears; Priority 2: AGI & Superintelligence."""
+        """Priority 1: novel sensory stimuli; Priority 2: AGI & Superintelligence."""
         if sensory_hints:
             for hint in sensory_hints:
                 clean_h = (hint or "").strip()
-                if len(clean_h) >= 3 and clean_h.lower() not in self._seen_sensory:
-                    self._seen_sensory.append(clean_h.lower())
+                with self._lock:
+                    already_seen = clean_h.lower() in self._seen_sensory
+                if len(clean_h) >= 3 and not already_seen:
                     hits = self.search_web_direct(clean_h)
                     for item in hits:
-                        if item.get("title") not in self._seen_titles:
-                            self._seen_titles.append(item["title"])
-                            return [item]
+                        with self._lock:
+                            if item.get("title") not in self._seen_titles:
+                                self._seen_sensory.append(clean_h.lower())
+                                self._seen_titles.append(item["title"])
+                                return [item]
 
-        self._bored_cycle += 1
-        if self._bored_cycle % 3 == 0:
+        with self._lock:
+            self._bored_cycle += 1
+            cycle = self._bored_cycle
+        if cycle % 3 == 0:
             ax = self._query_arxiv("cat:cs.AI")
             for item in ax:
-                if item["title"] not in self._seen_titles:
+                with self._lock:
+                    if item["title"] not in self._seen_titles:
+                        self._seen_titles.append(item["title"])
+                        return [item]
+
+        topic = self._agi_topics[(cycle - 1) % len(self._agi_topics)]
+        for item in self.search_web_direct(topic):
+            with self._lock:
+                if item.get("title") not in self._seen_titles:
                     self._seen_titles.append(item["title"])
                     return [item]
-
-        topic = self._agi_topics[(self._bored_cycle - 1) % len(self._agi_topics)]
-        for item in self.search_web_direct(topic):
-            if item.get("title") not in self._seen_titles:
-                self._seen_titles.append(item["title"])
-                return [item]
         return []
 
     @staticmethod

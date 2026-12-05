@@ -14,16 +14,28 @@ import numpy as np
 _CRC64_POLY = 0x42F0E1EBA9EA3693
 
 
-def crc64_ecma182(data: bytes) -> int:
-    """Computes CRC-64/ECMA-182 checksum over raw bytes."""
-    crc = 0
-    for b in data:
-        crc ^= b << 56
+def _build_crc64_table() -> List[int]:
+    tbl: List[int] = []
+    for i in range(256):
+        crc = i << 56
         for _ in range(8):
             if crc & 0x8000000000000000:
                 crc = ((crc << 1) ^ _CRC64_POLY) & 0xFFFFFFFFFFFFFFFF
             else:
                 crc = (crc << 1) & 0xFFFFFFFFFFFFFFFF
+        tbl.append(crc)
+    return tbl
+
+
+_CRC64_TABLE = _build_crc64_table()
+
+
+def crc64_ecma182(data: bytes) -> int:
+    """Computes CRC-64/ECMA-182 checksum over raw bytes via 256-entry LUT (~20x faster)."""
+    crc = 0
+    for b in data:
+        idx = ((crc >> 56) ^ b) & 0xFF
+        crc = ((crc << 8) & 0xFFFFFFFFFFFFFFFF) ^ _CRC64_TABLE[idx]
     return crc
 
 
@@ -36,6 +48,7 @@ class CognitivePacket:
     summary: str
     crc64: int
     confidence: float = 1.0
+    salience_score: float = 0.5
     payload_vec: Optional[np.ndarray] = None
 
     @classmethod
@@ -46,6 +59,7 @@ class CognitivePacket:
         summary: str,
         payload_vec: Optional[np.ndarray] = None,
         confidence: float = 1.0,
+        salience_score: float = 0.5,
     ) -> "CognitivePacket":
         ts = time.time_ns()
         ev_id = str(uuid.uuid4())
@@ -59,6 +73,7 @@ class CognitivePacket:
             summary=trimmed,
             crc64=crc64_ecma182(raw),
             confidence=float(max(0.0, min(1.0, confidence))),
+            salience_score=float(max(0.0, min(1.0, salience_score))),
             payload_vec=payload_vec.copy() if payload_vec is not None else None,
         )
 
@@ -98,6 +113,23 @@ class CDCRingBuffer:
         now_ns = time.time_ns()
         with self._lock:
             return [p for p in self._buf if p.age_ms(now_ns) <= window_ms]
+
+    def ignite_workspace(self, window_ms: float = 500.0) -> Optional[CognitivePacket]:
+        """Global Neuronal Workspace competition: CRC-verified highest-salience packet ignites."""
+        now_ns = time.time_ns()
+        best: Optional[CognitivePacket] = None
+        best_score = -1.0
+        with self._lock:
+            for p in self._buf:
+                age = p.age_ms(now_ns)
+                if age > window_ms or not p.verify_crc():
+                    continue
+                recency = max(0.1, 1.0 - (age / max(1.0, window_ms)))
+                score = p.salience_score * p.confidence * recency
+                if score > best_score:
+                    best_score = score
+                    best = p
+        return best
 
     def __len__(self) -> int:
         with self._lock:
