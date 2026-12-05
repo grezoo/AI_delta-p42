@@ -763,8 +763,22 @@ class SovereignBrain:
                 )
             return {"ok": ok_run, "mode": "invoked", "skill_id": rec_m.skill_id, "output": res, "promoted_now": promoted_now}
 
+        existing_code = ""
+        if force_synthesize and candidate_code is None:
+            ex_rec = self.skill_registry.skills.get(skill_id) if skill_id else None
+            if ex_rec is None:
+                ex_m = self.skill_registry.match_skills(goal, top_k=1)
+                ex_rec = ex_m[0] if ex_m else None
+            if ex_rec is not None:
+                skill_id = ex_rec.skill_id
+                try:
+                    if Path(ex_rec.path).exists():
+                        existing_code = Path(ex_rec.path).read_text(encoding="utf-8", errors="ignore")
+                except Exception:
+                    existing_code = ""
+
         vec = embed_48d(goal)
-        if candidate_code is None:
+        if candidate_code is None and not (force_synthesize and existing_code):
             allow, why = self.evo_breaker.allow_synthesis(goal, vec)
             if not allow:
                 with self._lock:
@@ -776,6 +790,7 @@ class SovereignBrain:
             goal=goal,
             skill_id=skill_id,
             candidate_code=candidate_code,
+            existing_code=existing_code,
         )
         self.evo_breaker.record_outcome(goal, ok)
         if ok:
@@ -851,9 +866,13 @@ class SovereignBrain:
                 continue
             if item is None:
                 break
-            goal, code_opt = item
+            if isinstance(item, tuple) and len(item) == 3:
+                goal, code_opt, force_synth = item
+            else:
+                goal, code_opt = item
+                force_synth = False
             try:
-                res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None, force_synthesize=False)
+                res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None, force_synthesize=bool(force_synth))
                 if res.get("ok"):
                     self.mission_engine.mark_skill_verified(goal)
                     self._publish_packet("SkillCortex", "PFC", f"Python eszköz aktív: {res.get('message') or res.get('skill_id')}", salience=0.78)
@@ -1644,9 +1663,17 @@ class SovereignBrain:
                         if tool_goal:
                             if auto_skill_due:
                                 self._last_auto_skill_ts = now_sk
+                            upgrade_cues = ("bővít", "frissít", "javít", "integrál", "expand", "upgrade", "update", "enforce")
+                            force_up = bool(
+                                m_tool_txt
+                                and (
+                                    m_tool_head in self.skill_registry.skills
+                                    or (any(u in m_tool_txt.lower() for u in upgrade_cues) and self.skill_registry.match_skills(m_tool_txt, top_k=1))
+                                )
+                            )
                             if self._skill_thread and self._skill_thread.is_alive():
                                 try:
-                                    self._skill_queue.put_nowait((tool_goal, ""))
+                                    self._skill_queue.put_nowait((tool_goal, "", force_up))
                                 except queue.Full:
                                     pass
 

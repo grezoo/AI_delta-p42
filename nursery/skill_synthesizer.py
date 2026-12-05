@@ -97,7 +97,7 @@ def run(context: dict) -> dict:
     return summary
 '''
 
-    def _generate_candidate(self, goal: str, skill_id: str, error_feedback: str = "") -> str:
+    def _generate_candidate(self, goal: str, skill_id: str, error_feedback: str = "", existing_code: str = "") -> str:
         prompt = (
             "FELADAT: Írj egy TÖMÖR (max 28 sor, rövid docstring nélkül!), futtatható Python készség-modult.\n"
             "SZIGORÚ SZABÁLYOK:\n"
@@ -116,6 +116,8 @@ def run(context: dict) -> dict:
                     prompt += f"Korábban tanult saját szabályaid (tartsd be!): {p_hints[:320]}\n"
             except Exception:
                 pass
+        if existing_code:
+            prompt += f"MEGLÉVŐ MODUL KÓDJA (Ezt bővítsd/javítsd, tartsd meg a működő részeket!):\n```python\n{existing_code[:900]}\n```\n"
         if error_feedback:
             prompt += f"Előző sandbox hiba (KÖTELEZŐ JAVÍTANI!): {error_feedback}\n"
 
@@ -192,6 +194,7 @@ def run(context: dict) -> dict:
         skill_id: Optional[str] = None,
         test_cases: Optional[List[SkillTestCase]] = None,
         candidate_code: Optional[str] = None,
+        existing_code: str = "",
     ) -> Tuple[bool, str, SandboxReport]:
         """Synthesizes, tests in sandbox (with up to max_repairs self-repairs), and registers."""
         dlp = FinancialDLPFilter.scan(goal)
@@ -226,11 +229,11 @@ def run(context: dict) -> dict:
                     elif explicit_candidate and self.cortex_generate_fn is None:
                         break
                     else:
-                        code = self._generate_candidate(goal, sid, error_feedback=last_err)
+                        code = self._generate_candidate(goal, sid, error_feedback=last_err, existing_code=existing_code)
                 elif explicit_candidate and self.cortex_generate_fn is None:
                     break
                 else:
-                    code = self._generate_candidate(goal, sid, error_feedback=last_err)
+                    code = self._generate_candidate(goal, sid, error_feedback=last_err, existing_code=existing_code)
             rep = self.sandbox.verify_and_run(code, test_cases=tcs, include_robustness_probe=True)
             last_report = rep
             if rep.passed:

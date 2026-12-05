@@ -549,6 +549,11 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     assert "mean" in ctx_sk_line or "word_count" in ctx_sk_line
     assert brain.skill_registry.snapshot()["promoted_skills"] >= 1
 
+    # In-place skill upgrade (v1 -> v2) when force_synthesize=True targets an existing skill
+    up_res = brain.synthesize_or_run_skill("statisztikai átlag számítás bővítése", skill_id="stat_avg_tool", force_synthesize=True)
+    assert up_res["ok"] is True and up_res["mode"] == "synthesized"
+    assert brain.skill_registry.skills["stat_avg_tool"].version >= 2
+
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")
     assert bad_sk["ok"] is False
