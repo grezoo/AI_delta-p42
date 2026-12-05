@@ -52,6 +52,7 @@ from modules.emotion_mapper import EmotionTracker
 from nursery.browser_agent import BrowserAgent
 from nursery.causal_planner import CausalPlanner
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts, is_valid_topic
+from nursery.curriculum import CURRICULUM_GRADES, CurriculumGradebook
 from nursery.decision_weights import DEFAULT_WEIGHTS_FILE, DecisionWeightEngine
 from nursery.homeostasis import HomeostasisBudget
 from nursery.epistemic_forager import EpistemicWebForager
@@ -228,6 +229,7 @@ class SovereignBrain:
         self.working_memory = WorkingMemoryStack(default_topic="AGI és Szuperintelligencia", resume_idle_s=10.0)
         self.gpu_arbiter = GPUArbiter()
         self.homeostasis = HomeostasisBudget()
+        self.curriculum = CurriculumGradebook()
 
         # Phase 4 AGI Modules: Safety, Hybrid Memory, Skill Sandbox, Self-Reflection & Identity
         self.safety_guard = SafetyGuard()
@@ -1426,10 +1428,14 @@ class SovereignBrain:
                     pol_ctx = f"[Saját szabályaim: {policy_line[:140]}]\n" if policy_line else ""
                     dw_ctx = f"[Tanult döntési súlyok: Akciók: {self.decision_weights.format_prompt_summary('action', 4)} | Taskok: {self.decision_weights.format_prompt_summary('task', 4)}]\n"
                     sk_ctx = f"{skill_ctx_line}\n" if skill_ctx_line else ""
+                    curr_sum = self.curriculum.summary()
+                    grade_info = CURRICULUM_GRADES.get(int(curr_sum.get("current_grade", 1)), CURRICULUM_GRADES[1])
+                    curr_ctx = f"[Tantervi Terv: {grade_info['name']} | Cél: {grade_info['goal']} | Energia: {self.homeostasis.energy:.1f}%]\n"
                     ctx_head = (
                         f"{resume_hint}"
                         f"{mentor_ctx}"
                         f"{mission_ctx}"
+                        f"{curr_ctx}"
                         f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')} | Blocker: {self._last_evolution_blocker}]\n"
                         f"{pol_ctx}"
                         f"{dw_ctx}"
