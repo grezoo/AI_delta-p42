@@ -32,6 +32,7 @@ class SkillSynthesizer:
         cortex_generate_fn: Optional[Callable[[str], str]] = None,
         dev_advisor_bridge: Optional[Any] = None,
         max_repairs: int = 3,
+        policy_hints_fn: Optional[Callable[[], str]] = None,
     ) -> None:
         self.registry = registry
         self.guard = safety_guard or SafetyGuard()
@@ -39,6 +40,7 @@ class SkillSynthesizer:
         self.cortex_generate_fn = cortex_generate_fn
         self.dev_advisor = dev_advisor_bridge
         self.max_repairs = int(max(1, max_repairs))
+        self.policy_hints_fn = policy_hints_fn
 
     @staticmethod
     def _extract_python_block(raw: str) -> str:
@@ -100,12 +102,20 @@ def run(context: dict) -> dict:
             "FELADAT: Írj egy TÖMÖR (max 28 sor, rövid docstring nélkül!), futtatható Python készség-modult.\n"
             "SZIGORÚ SZABÁLYOK:\n"
             "- KIZÁRÓLAG ezek importálhatók: math, statistics, re, json, collections, itertools, numpy.\n"
+            "- CSAK azt a modult importáld a fenti listából, amelyet a `run()` ténylegesen használ is (ne másolj be felesleges importokat!).\n"
             "- SZIGORÚAN TILOS bármilyen más modul vagy dinamikus builtin (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, socket, urllib, eval, exec, compile, open, getattr, setattr, __import__; és még szöveges listákban/kommentekben se írd le a 'subprocess', 'user data', 'login data' szavakat!). Kód-/szintaxis-elemzéshez is tiszta `re` és sztring/sor-elemzést használj `ast`/`compile` nélkül!\n"
             "- Kötelező: `SKILL_META = {'name': ..., 'description': ...}` és `def run(context: dict) -> dict`.\n"
             "- FONTOS: A visszatérő `dict` MINDIG tartalmazza az `'ok': True` kulcsot, és `context.get(...)` alapértelmezést használj, hogy üres `{}` bemenet se dobjon hibát!\n"
             "- CSAK egyetlen ```python ... ``` kódblokkot írj, magyarázat nélkül!\n"
             f"Cél: {goal}\nSkill ID: {skill_id}\n"
         )
+        if self.policy_hints_fn is not None:
+            try:
+                p_hints = str(self.policy_hints_fn() or "").strip()
+                if p_hints:
+                    prompt += f"Korábban tanult saját szabályaid (tartsd be!): {p_hints[:320]}\n"
+            except Exception:
+                pass
         if error_feedback:
             prompt += f"Előző sandbox hiba (KÖTELEZŐ JAVÍTANI!): {error_feedback}\n"
 
@@ -140,6 +150,42 @@ def run(context: dict) -> dict:
 
         return self._deterministic_template(goal, skill_id)
 
+    @staticmethod
+    def _prune_unused_missing_import(code: str, error_sig: str) -> str:
+        """If ModuleNotFoundError occurred on an unused import line, strip that dead import cleanly."""
+        m_mod = re.search(r"No module named ['\"]([^'\"]+)['\"]", error_sig or "", re.IGNORECASE)
+        if not m_mod:
+            return ""
+        mod = m_mod.group(1).split(".")[0].strip()
+        if not mod:
+            return ""
+        lines = code.splitlines()
+        kept: List[str] = []
+        aliases: List[str] = [mod]
+        removed = False
+        for ln in lines:
+            m_imp = re.match(rf"^\s*import\s+{re.escape(mod)}(?:\s+as\s+([A-Za-z_]\w*))?\s*$", ln)
+            m_from = re.match(rf"^\s*from\s+{re.escape(mod)}(?:\.\S*)?\s+import\s+(.+)$", ln)
+            if m_imp:
+                if m_imp.group(1):
+                    aliases.append(m_imp.group(1))
+                removed = True
+                continue
+            if m_from:
+                removed = True
+                for part in m_from.group(1).split(","):
+                    tok = part.strip().split(" as ")[-1].strip()
+                    if tok:
+                        aliases.append(tok)
+                continue
+            kept.append(ln)
+        if not removed:
+            return ""
+        body = "\n".join(kept)
+        if any(re.search(rf"\b{re.escape(a)}\b", body) for a in aliases if a):
+            return ""
+        return body + "\n"
+
     def synthesize_and_verify(
         self,
         goal: str,
@@ -173,9 +219,18 @@ def run(context: dict) -> dict:
 
         for attempt in range(self.max_repairs):
             if attempt > 0 or not code:
-                if explicit_candidate and self.cortex_generate_fn is None:
+                if attempt > 0 and code and "no module named" in last_err.lower():
+                    pruned = self._prune_unused_missing_import(code, last_err)
+                    if pruned:
+                        code = pruned
+                    elif explicit_candidate and self.cortex_generate_fn is None:
+                        break
+                    else:
+                        code = self._generate_candidate(goal, sid, error_feedback=last_err)
+                elif explicit_candidate and self.cortex_generate_fn is None:
                     break
-                code = self._generate_candidate(goal, sid, error_feedback=last_err)
+                else:
+                    code = self._generate_candidate(goal, sid, error_feedback=last_err)
             rep = self.sandbox.verify_and_run(code, test_cases=tcs, include_robustness_probe=True)
             last_report = rep
             if rep.passed:

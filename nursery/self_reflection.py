@@ -14,6 +14,7 @@ Models anterior cingulate (ACC) + dorsolateral prefrontal error monitoring:
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
@@ -50,6 +51,7 @@ class RootCauseDiagnosis:
     avoid_key: str
     should_switch_strategy: bool
     recommended_action: str
+    learned_coding_rule: str = ""
 
 
 @dataclass
@@ -103,12 +105,21 @@ class FailureAnalyzer:
             )
 
         if sig.source == "sandbox" or any(tok in err_low for tok in ("syntax", "error", "timeout", "traceback", "exception")):
+            m_mod = re.search(r"no module named ['\"]([^'\"]+)['\"]", sig.error_signature or "", re.IGNORECASE)
+            if m_mod:
+                mod = m_mod.group(1).strip()
+                learned = f"Csak ténylegesen használt modult importálj; ha '{mod}' nem érhető el a sandboxban, váltsd ki math/statistics-szal."
+            elif "policy_violation" in err_low:
+                learned = f"Tartsd be a sandbox korlátot: {sig.error_signature[:75]}"
+            else:
+                learned = f"Kódhiba elkerülése: {sig.error_signature[:75]}" if sig.error_signature else ""
             return RootCauseDiagnosis(
                 category=FailureCategory.SANDBOX_ERROR,
                 root_cause=f"Kód/sandbox futási hiba: {sig.error_signature[:100]}",
                 avoid_key=sig.error_signature[:80] or f"sandbox_{strat}",
                 should_switch_strategy=sig.attempt_count >= 2,
                 recommended_action="peer_learning_bridge" if sig.attempt_count >= 2 else "skill_synthesis",
+                learned_coding_rule=learned,
             )
 
         if sig.dissonance >= 0.72:

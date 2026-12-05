@@ -44,6 +44,7 @@ class IdentityProfile:
     verified_skills_count: int = 0
     successful_reflections: int = 0
     sleep_consolidations: int = 0
+    active_policies_count: int = 0
     signature_interests: Dict[str, float] = field(default_factory=dict)
     partner_trust: Dict[str, float] = field(default_factory=dict)
     archetype: ArchetypeWeights = field(default_factory=ArchetypeWeights)
@@ -76,6 +77,7 @@ class PersonalityTracker:
                 verified_skills_count=int(raw.get("verified_skills_count", 0)),
                 successful_reflections=int(raw.get("successful_reflections", 0)),
                 sleep_consolidations=int(raw.get("sleep_consolidations", 0)),
+                active_policies_count=int(raw.get("active_policies_count", 0)),
                 signature_interests={str(k): float(v) for k, v in raw.get("signature_interests", {}).items() if is_valid_topic(str(k))},
                 partner_trust={str(k): float(v) for k, v in raw.get("partner_trust", {}).items()},
                 archetype=arch,
@@ -114,7 +116,18 @@ class PersonalityTracker:
         )
         p.maturity_score = round(score, 2)
 
-        if score >= 65.0 and p.verified_skills_count >= 2 and p.sleep_consolidations >= 1 and len(p.signature_interests) >= 3:
+        if (
+            p.verified_skills_count >= 10
+            and p.sleep_consolidations >= 30
+            and p.successful_reflections >= 15
+            and p.active_policies_count >= 3
+        ):
+            p.stage = "ALKOTO"
+            p.personality_formed = True
+        elif p.verified_skills_count >= 5 and p.sleep_consolidations >= 10 and p.successful_reflections >= 10:
+            p.stage = "KUTATO"
+            p.personality_formed = True
+        elif score >= 65.0 and p.verified_skills_count >= 2 and p.sleep_consolidations >= 1 and len(p.signature_interests) >= 3:
             p.stage = "ISKOLA"
             p.personality_formed = True
         elif score >= 25.0 or (p.total_experiences >= 12 and p.sleep_consolidations >= 1):
@@ -138,8 +151,9 @@ class PersonalityTracker:
             reverse=True,
         )[:3]
         trait_txt = ", ".join(f"{n} ({v:.2f})" for n, v in traits)
+        pol_part = f" | Szabályok={p.active_policies_count}" if p.active_policies_count > 0 else ""
         p.personality_summary_hu = (
-            f"Fázis={p.stage} ({p.maturity_score:.1f}/100) | Fő vonások: {trait_txt} | "
+            f"Fázis={p.stage} ({p.maturity_score:.1f}/100){pol_part} | Fő vonások: {trait_txt} | "
             f"Fő érdeklődés: {int_txt}"
         )
 
@@ -163,6 +177,9 @@ class PersonalityTracker:
         with self._lock:
             p = self.profile
             p.total_experiences += 1
+            if p.total_experiences % 10 == 0 and p.signature_interests:
+                decayed = {k: round(v * 0.94, 3) for k, v in p.signature_interests.items() if (v * 0.94) >= 0.45}
+                p.signature_interests = decayed
             if clean_t:
                 # Merge case-insensitively with existing canonical interest key
                 canon_key = clean_t
@@ -177,9 +194,11 @@ class PersonalityTracker:
 
             a = p.archetype
             a.curiosity = self._clip01(a.curiosity + (0.015 if dissonance > 0.4 else 0.004))
-            a.autonomy = self._clip01(a.autonomy + (0.012 if valence > 0.1 else 0.002))
-            if dissonance > 0.65:
+            a.autonomy = self._clip01(a.autonomy + (0.010 if valence > 0.1 else -0.004 if valence < -0.1 else 0.002))
+            if dissonance > 0.65 or valence < -0.1:
                 a.caution = self._clip01(a.caution + 0.012)
+            elif valence > 0.3:
+                a.creativity = self._clip01(a.creativity + 0.006)
 
             if partner_label and partner_label not in ("nincs", "Ismeretlen személy", ""):
                 base = partner_label.split(" (")[0].replace("Új ", "").strip()
@@ -202,13 +221,22 @@ class PersonalityTracker:
             self._recompute_stage_locked()
         self.save()
 
-    def record_reflection(self, pivoted: bool) -> None:
+    def record_reflection(self, pivoted: bool, active_policies_count: Optional[int] = None) -> None:
         with self._lock:
             if pivoted:
                 self.profile.successful_reflections += 1
                 self.profile.archetype.rigor = self._clip01(self.profile.archetype.rigor + 0.015)
                 self.profile.archetype.caution = self._clip01(self.profile.archetype.caution + 0.01)
+            if active_policies_count is not None:
+                self.profile.active_policies_count = max(0, int(active_policies_count))
             self._recompute_stage_locked()
+
+    def record_policy_update(self, active_count: int) -> None:
+        with self._lock:
+            self.profile.active_policies_count = max(0, int(active_count))
+            self.profile.archetype.rigor = self._clip01(self.profile.archetype.rigor + 0.008)
+            self._recompute_stage_locked()
+        self.save()
 
     def record_sleep_consolidation(self) -> None:
         with self._lock:
@@ -227,6 +255,7 @@ class PersonalityTracker:
                 "verified_skills_count": p.verified_skills_count,
                 "sleep_consolidations": p.sleep_consolidations,
                 "successful_reflections": p.successful_reflections,
+                "active_policies_count": p.active_policies_count,
                 "top_interests": top_int,
                 "archetype": asdict(p.archetype),
                 "summary_hu": p.personality_summary_hu,

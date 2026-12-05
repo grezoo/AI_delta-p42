@@ -278,7 +278,7 @@ class DevAdvisorBridge:
         self.max_calls_per_hour = int(max(1, max_calls_per_hour))
         self.cache_path = Path(cache_path)
         self._lock = threading.RLock()
-        self._call_times: Deque[float] = deque(maxlen=64)
+        self._call_times: Deque[float] = deque(maxlen=max(64, self.max_calls_per_hour + 16))
         self._cache: Dict[str, Dict[str, Any]] = {}
         self.gemini = GeminiAdvisor()
         self.groq = GroqAdvisor()

@@ -30,7 +30,7 @@ from nursery.identity_tracker import PersonalityTracker
 from nursery.safety_guard import FinancialDLPFilter, SafetyGuard
 from nursery.self_reflection import FailureSignal, SelfReflectionEngine
 from nursery.skill_registry import SkillRegistry
-from nursery.skill_sandbox import SkillSandbox, SkillTestCase
+from nursery.skill_sandbox import SandboxReport, SkillSandbox, SkillTestCase
 from nursery.skill_synthesizer import SkillSynthesizer
 from nursery.working_memory import TaskFrame
 from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest, DevAdvisorBridge
@@ -179,6 +179,51 @@ def test_skill_tdd_register_invoke_and_tamper(tmp_path):
         FailureSignal(source="sandbox", topic="t", strategy_id="skill_synthesis", error_signature=syn_rep.error_signature)
     ).category.value == "sandbox_error"
 
+    # Unused missing import auto-prune + policy_hints_fn injection + coding rule diagnosis
+    captured_prompts = []
+    def _mock_unused_import_llm(prompt: str) -> str:
+        captured_prompts.append(prompt)
+        return (
+            "```python\n"
+            "import json\n"
+            "import nonexistent_pkg_xyz\n"
+            "SKILL_META = {'name': 'Auto prune őű', 'description': 'Hiányzó import javítása'}\n"
+            "def run(context):\n"
+            "    return {'ok': True, 'keys': len(context)}\n"
+        )
+    synth_prune = SkillSynthesizer(
+        registry=reg2,
+        sandbox=sbx,
+        safety_guard=guard,
+        cortex_generate_fn=_mock_unused_import_llm,
+        policy_hints_fn=lambda: "CSAK használt modult importálj!",
+    )
+    orig_verify = sbx.verify_and_run
+    sbx_calls = {"n": 0}
+    def _verify_with_missing_mod_once(code, test_cases=None, include_robustness_probe=True):
+        sbx_calls["n"] += 1
+        if sbx_calls["n"] == 1 and "nonexistent_pkg_xyz" in code:
+            return SandboxReport(passed=False, error_signature="ModuleNotFoundError: No module named 'nonexistent_pkg_xyz'")
+        return orig_verify(code, test_cases=test_cases, include_robustness_probe=include_robustness_probe)
+    sbx.verify_and_run = _verify_with_missing_mod_once
+    try:
+        prune_ok, _, prune_rep = synth_prune.synthesize_and_verify("auto prune teszt", skill_id="prune_missing_fn")
+    finally:
+        sbx.verify_and_run = orig_verify
+    assert prune_ok is True and prune_rep.passed is True
+    assert sbx_calls["n"] == 2
+    assert captured_prompts and "CSAK használt modult importálj!" in captured_prompts[0]
+    mod_diag = SelfReflectionEngine().analyzer.diagnose(
+        FailureSignal(
+            source="skill",
+            topic="t",
+            strategy_id="skill_synthesis",
+            error_signature="ModuleNotFoundError: No module named 'fake_lib'",
+        )
+    )
+    assert mod_diag.category.value == "sandbox_error"
+    assert "fake_lib" in mod_diag.learned_coding_rule
+
     # KÉRÉS (bare topic) vs FEJLESZTÉS / KÉRJÜNK TÁMOGATÁS disambiguation + Quality Gate
     dev1, srch1 = SovereignBrain._classify_dev_or_search("Érdekel.\nKÉRÉS: szuperintelligencia")
     assert dev1 == "" and srch1 == "szuperintelligencia"
@@ -319,6 +364,28 @@ def test_self_reflection_and_identity_evolution(tmp_path):
     snap = id_trk.snapshot()
     assert snap["stage"] == "ISKOLA"
     assert snap["personality_formed"] is True
+
+    # Dynamic interest decay: one-off noisy topic fades out as experiences progress, while reinforced topics remain
+    id_trk.record_experience("Sajnos egyszeri zaj", valence=0.0, dissonance=0.1)
+    assert "Sajnos egyszeri zaj" in id_trk.profile.signature_interests
+    for _ in range(130):
+        id_trk.record_experience("Neurobiológia", valence=0.4, dissonance=0.2)
+    assert "Sajnos egyszeri zaj" not in id_trk.profile.signature_interests
+    assert "Neurobiológia" in id_trk.profile.signature_interests
+
+    # Post-ISKOLA evolution stages: KUTATO -> ALKOTO
+    id_trk.record_skill_mastered("s3", verified_count=5)
+    for _ in range(10):
+        id_trk.record_sleep_consolidation()
+        id_trk.record_reflection(pivoted=True)
+    assert id_trk.snapshot()["stage"] == "KUTATO"
+    id_trk.record_skill_mastered("s10", verified_count=10)
+    for _ in range(25):
+        id_trk.record_sleep_consolidation()
+    id_trk.record_policy_update(4)
+    snap_alk = id_trk.snapshot()
+    assert snap_alk["stage"] == "ALKOTO"
+    assert snap_alk["active_policies_count"] == 4
 
 
 def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):

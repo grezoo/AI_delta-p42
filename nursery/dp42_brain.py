@@ -222,7 +222,7 @@ class SovereignBrain:
         )
         self.dev_advisor_bridge = DevAdvisorBridge(
             enable_external_apis=enable_external_advisors,
-            max_calls_per_hour=60,
+            max_calls_per_hour=240,
             cache_path=eff_advisor_cache,
             bridge_log=eff_bridge_log,
         )
@@ -232,6 +232,7 @@ class SovereignBrain:
             safety_guard=self.safety_guard,
             cortex_generate_fn=self._generate_code_with_cortex,
             dev_advisor_bridge=self.dev_advisor_bridge,
+            policy_hints_fn=lambda: self.self_policy.format_active(limit=4),
         )
         self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
         self.episodic_store = EpisodicMemoryStore(store_dir=eff_mem_dir)
@@ -339,6 +340,7 @@ class SovereignBrain:
         self._last_evolution_blocker: str = "none"
         self._last_skill_attempt: str = ""
         self._last_inference_trace: Dict[str, Any] = {}
+        self._cortex_cycle: int = 0
         self._last_blocker_escalated_at: float = 0.0
         self._llm_mutex = threading.RLock()
 
@@ -602,6 +604,13 @@ class SovereignBrain:
             trigger_cue=diag.category.value,
             reason=f"karantén ({rep.error_signature[:40]})",
         )
+        if getattr(diag, "learned_coding_rule", ""):
+            self.self_policy.propose_or_update(
+                rule=diag.learned_coding_rule,
+                source="skill_coding_feedback",
+                trigger_cue=f"coding:{diag.category.value}",
+                reason=f"kódolási tanulság ({(rep.error_signature or msg)[:35]})",
+            )
         with self._lock:
             self._last_evolution_blocker = f"skill_quarantined:{(rep.error_signature or msg)[:60]}"
             self._last_skill_attempt = f"fail({diag.category.value}): {goal[:48]}"
@@ -612,7 +621,10 @@ class SovereignBrain:
                 goal="TOOL_BUILD",
                 escalate_bridge=False,
             )
-        self.identity_tracker.record_reflection(pivoted=mut is not None)
+        self.identity_tracker.record_reflection(
+            pivoted=mut is not None,
+            active_policies_count=self.self_policy.snapshot()["active_count"],
+        )
         return {"ok": False, "mode": "quarantined", "error": rep.error_signature or msg, "diagnosis": diag.category.value}
 
     def _skill_loop(self) -> None:
@@ -746,8 +758,8 @@ class SovereignBrain:
                 wm_goal = self.working_memory.foreground.goal_type
                 if not force and (
                     wm_goal == "CONVERSE"
-                    or (now - self._last_human_chat_time) < 45.0
-                    or (now - self._last_epistemic_time) < 12.0
+                    or (now - self._last_human_chat_time) < 20.0
+                    or (now - self._last_epistemic_time) < 5.0
                 ):
                     continue
                 self._last_epistemic_time = now
@@ -1116,6 +1128,7 @@ class SovereignBrain:
                     )
                     usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or 'Elemezd a saját hibajelzéseidet, az olvasmányokat, és dönts: mit kutass, milyen saját Python eszközt vagy szabályt írj magadnak!'}"
 
+                self._cortex_cycle += 1
                 thought = ""
                 thought_source = "local_gguf"
                 if self._llm is not None:
@@ -1181,6 +1194,38 @@ class SovereignBrain:
                             if cand_m and not self._assess_thought_quality(cand_m, "", reason):
                                 thought = cand_m
                                 thought_source = f"advisor_{adv_m.provider}"
+
+                    if (
+                        not thought
+                        and reason != "text_input"
+                        and not self._llm_uses_gpu
+                        and self.dev_advisor_bridge.enable_external_apis
+                        and (
+                            self._cortex_cycle % 3 == 0
+                            or "kevés forrás-kapcsolat" in self.self_critique.last_critique
+                            or "ismétlődés" in self.self_critique.last_critique
+                        )
+                    ):
+                        adv_fast = self.dev_advisor_bridge.ask(
+                            AdvisorRequest(
+                                purpose=AdvisorPurpose.LEARNING,
+                                topic=f"Gyors evolúciós elemzés: {self._active_topic[:60]}",
+                                question=(
+                                    f"Belső cél ({goal}, ciklus={self._cortex_cycle}): {mission_prompt or self._active_topic}\n"
+                                    f"Olvasmány: {forg[:260]}\n"
+                                    f"Memória/szabályok: {hybrid_str[:200]} | {policy_line[:160]}\n"
+                                    f"Önkritika: {self.self_critique.last_critique[:120]} | Blocker: {self._last_evolution_blocker}\n"
+                                    "Adj tömör, tényszerű, nem ismétlődő magyar nyelvű kognitív szintézist (2-3 mondat, Markdown ** nélkül), "
+                                    "és ha konkrét új szabály vagy Python készség segíti a fejlődést, írj a végére legfeljebb egy "
+                                    "`SZABÁLY: ...` vagy `ESZKÖZ: ...` sort!"
+                                ),
+                            )
+                        )
+                        if adv_fast.ok and adv_fast.summary and adv_fast.provider != "antigravity_bridge":
+                            cand_fast = self._clean_and_trim_thought(adv_fast.summary[:1000])
+                            if cand_fast and not self._assess_thought_quality(cand_fast, "", reason):
+                                thought = cand_fast
+                                thought_source = f"advisor_{adv_fast.provider}"
 
                     if not thought:
                         gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
@@ -1300,21 +1345,25 @@ class SovereignBrain:
                                 goal=goal,
                                 escalate_bridge=False,
                             )
-                        self.identity_tracker.record_reflection(pivoted=mut is not None)
+                        self.identity_tracker.record_reflection(
+                            pivoted=mut is not None,
+                            active_policies_count=self.self_policy.snapshot()["active_count"],
+                        )
                     elif "jól megalapozott" in crit_txt:
                         self.self_policy.record_outcome(positive=True)
                         with self._lock:
                             if self._last_evolution_blocker.startswith("reflection:"):
                                 self._last_evolution_blocker = "none"
 
-                    m_pol = re.search(r"(?:SZAB[ÁA]LY|POLITIKA)\s*:\s*(.+)", thought, re.IGNORECASE)
-                    if m_pol:
+                    m_pol = re.search(r"(?:^|[\n.!?]\s+)(?:SZAB[ÁA]LY|POLITIKA)\s*:\s*(.+)", thought, re.IGNORECASE)
+                    if m_pol and len(m_pol.group(1).strip()) >= 18:
                         self.self_policy.propose_or_update(
                             rule=m_pol.group(1).strip(),
                             source="cortex_self_edit",
                             trigger_cue=self._active_topic,
                             reason="önálló SZABÁLY-alkotás",
                         )
+                        self.identity_tracker.record_policy_update(self.self_policy.snapshot()["active_count"])
 
                     mission_skill_goal = ""
                     if reason != "text_input":
@@ -1328,10 +1377,10 @@ class SovereignBrain:
                     now_sk = time.perf_counter()
                     auto_skill_due = (
                         reason != "text_input"
-                        and (now_sk - self._last_auto_skill_ts) >= 75.0
-                        and (now_sk - self._last_human_chat_time) >= 20.0
+                        and (now_sk - self._last_auto_skill_ts) >= 25.0
+                        and (now_sk - self._last_human_chat_time) >= 15.0
                         and self._skill_queue.empty()
-                        and len(self.skill_registry.skills) < 12
+                        and len(self.skill_registry.skills) < 36
                     )
                     if m_tool or mission_skill_goal or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
                         m_tool_txt = m_tool.group(1).strip() if m_tool else ""
@@ -1885,18 +1934,18 @@ class SovereignBrain:
             and resumed_task.goal_type == "RESEARCH"
             and (t_now - self._start_perf) >= 20.0
             and (t_now - self._last_human_chat_time) >= 18.0
-            and (t_now - self._last_cortex_wake_time) >= 22.0
+            and (t_now - self._last_cortex_wake_time) >= 8.0
         ):
             self._dispatch_cortex_wake("resume_background", f"Visszatérés a félbehagyott munkához ({resumed_task.topic}: {resumed_task.subgoal})", pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif (
             (thalamus_out.emit_ping and not self._vis_habituated)
             or (pred_error >= self.surprise_threshold and not self._vis_habituated and self._tick > 2)
-        ) and (t_now - self._start_perf) >= 18.0 and (t_now - self._last_human_chat_time) >= 18.0 and (t_now - self._last_cortex_wake_time) >= 22.0:
+        ) and (t_now - self._start_perf) >= 18.0 and (t_now - self._last_human_chat_time) >= 18.0 and (t_now - self._last_cortex_wake_time) >= 8.0:
             self._dispatch_cortex_wake("thalamus_ping", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             self._vis_event.set()
             curiosity_triggered = True
-        elif self._foraging_fresh and self._cortex_queue.empty() and (t_now - self._last_human_chat_time) >= 35.0 and self.working_memory.foreground.goal_type != "CONVERSE":
+        elif self._foraging_fresh and self._cortex_queue.empty() and (t_now - self._last_human_chat_time) >= 20.0 and self.working_memory.foreground.goal_type != "CONVERSE":
             self._dispatch_cortex_wake("foraging_discovery", self._foraging_summary[:180], pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif (
@@ -1905,7 +1954,7 @@ class SovereignBrain:
             and float(maslow_snap[dom_idx]) >= self.curiosity_vacuum_threshold
             and (t_now - self._start_perf) >= 18.0
             and (t_now - self._last_human_chat_time) >= 18.0
-            and (t_now - self._last_cortex_wake_time) >= 22.0
+            and (t_now - self._last_cortex_wake_time) >= 8.0
         ):
             self._dispatch_cortex_wake(f"maslow_drive_{NEED_NAMES[dom_idx]}", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
