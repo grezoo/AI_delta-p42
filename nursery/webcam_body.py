@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from nursery.brain_dashboard import BrainDashboardServer
+from nursery.curriculum import CurriculumGradebook
 from nursery.dp42_brain import SensoryFrame, SovereignBrain
 from nursery.face_memory import FaceMemory
 
@@ -445,6 +446,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                         "cognitive_health": round(brain._compute_cognitive_health_score(), 2) if hasattr(brain, "_compute_cognitive_health_score") else 0.0,
                         "inference_trace": getattr(brain, "_last_inference_trace", {}),
                     },
+                    "curriculum": CurriculumGradebook().summary(),
                     "safety_blocked": brain.amygdala_gate.is_blocked() if hasattr(brain, "amygdala_gate") else False,
                     "hybrid_memory": {
                         "semantic": brain.semantic_store.count() if hasattr(brain, "semantic_store") else 0,
