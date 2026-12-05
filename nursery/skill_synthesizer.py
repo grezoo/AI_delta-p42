@@ -109,7 +109,7 @@ def run(context: dict) -> dict:
         if error_feedback:
             prompt += f"Előző sandbox hiba (KÖTELEZŐ JAVÍTANI!): {error_feedback}\n"
 
-        if error_feedback and self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
+        if (error_feedback or self.cortex_generate_fn is None or not getattr(self, "prefer_local_first", False)) and self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
             try:
                 from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest
 

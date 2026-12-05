@@ -1141,11 +1141,11 @@ class SovereignBrain:
                                 purpose=AdvisorPurpose.LEARNING,
                                 topic=f"Alfeladat {active_m.phase}: {active_m.title[:60]}",
                                 question=(
-                                    f"Cél: {active_m.objective}\n"
+                                    f"Cél ({active_m.phase}, lépés={active_m.steps_done}): {active_m.objective}\n"
                                     f"Tudományos találatok: {' | '.join(active_m.findings[-2:])[:700]}\n"
                                     f"Feltárt eltérések eddig: {' | '.join(active_m.differences[-2:])[:350]}\n"
                                     f"ΔP-42 jelenlegi adatai: {arch_stats}\n"
-                                    "Válaszolj tömören, tárgyilagosan magyarul (2-4 befejezett mondat, Markdown ** nélkül), "
+                                    "Válaszolj tömören, új nézőpontból, tárgyilagosan magyarul (2-4 befejezett mondat, Markdown ** nélkül), "
                                     "konkrét összehasonlítással/eltéréssel, és ha RESOLVE_AND_BUILD fázis van, "
                                     "adj a végére egyetlen `SZABÁLY: <konkrét szabály>` és/vagy `ESZKÖZ: <konkrét Python modul cél>` sort!"
                                 ),

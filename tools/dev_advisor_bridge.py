@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -343,7 +344,8 @@ class DevAdvisorBridge:
                 error="FinancialDLP blocked sensitive external query",
             )
 
-        cache_key = f"{req.purpose.value}|{safe_topic[:80]}|{safe_q[:80]}"
+        q_digest = hashlib.sha256(f"{safe_topic}\n{safe_q}\n{safe_err}".encode("utf-8")).hexdigest()[:16]
+        cache_key = f"{req.purpose.value}|{safe_topic[:48]}|{q_digest}"
         with self._lock:
             if cache_key in self._cache:
                 c = self._cache[cache_key]
