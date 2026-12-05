@@ -156,6 +156,21 @@ class ResearchMissionEngine:
             ),
             skill_goal="Moduláris Python kódtervező és AST-ellenőrző programozó segéd",
         )
+        self.add_mission(
+            mission_id="social_norms_vs_darwinian_intelligence",
+            title="Szociális viselkedési réteg (normák) vs. darwini alapintelligencia elkülönítése",
+            search_queries=[
+                "evolutionary psychology social norms cooperation vs Darwinian selection",
+                "human social etiquette signaling altruism evolutionary game theory video",
+                "darwini evolúció emberi társas normák együttműködés viselkedési réteg",
+            ],
+            objective=(
+                "Vizsgáld meg az emberi szociális szokásokat (pl. miért állnak meg a zebránál, miért köszönnek) "
+                "és a mögöttes darwini intelligenciát (önfenntartás, kockázat, adaptáció): különítsd el a tanult "
+                "szociális réteget a nyers intelligenciától, vesd össze a ΔP-42 működésével, és építs elemző képességet!"
+            ),
+            skill_goal="Szociális norma-réteg vs. darwini adaptív hajtóerő szétválasztó elemző",
+        )
 
     def get_active_mission(self) -> Optional[ResearchMission]:
         with self._lock:
