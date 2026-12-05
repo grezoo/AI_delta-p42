@@ -83,11 +83,13 @@ class SkillSandbox:
         t0 = time.perf_counter()
         violations = self.guard.inspect_code(code)
         if violations:
+            is_syntax = violations[0].startswith("Szintaxishiba")
+            prefix = "syntax_error" if is_syntax else "policy_violation"
             return SandboxReport(
                 passed=False,
                 violations=violations,
                 duration_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                error_signature=f"safety_Violation: {violations[0][:100]}",
+                error_signature=f"{prefix}: {violations[0][:100]}",
             )
 
         cases = list(test_cases or [SkillTestCase(name="smoke", input_context={"query": "test"})])

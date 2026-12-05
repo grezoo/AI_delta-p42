@@ -154,12 +154,21 @@ class PersonalityTracker:
         dissonance: float = 0.0,
         partner_label: str = "",
     ) -> IdentityProfile:
-        clean_t = (topic or "").strip()[:48]
+        clean_t = (topic or "").strip(" .!?,:;\t\n")[:48]
+        low_t = clean_t.lower()
+        if len(clean_t) < 4 or low_t.startswith(("arra ", "erre ", "hogy ", "milyen ")):
+            clean_t = ""
         with self._lock:
             p = self.profile
             p.total_experiences += 1
             if clean_t:
-                p.signature_interests[clean_t] = round(p.signature_interests.get(clean_t, 0.0) + 1.0 + max(0.0, valence), 2)
+                # Merge case-insensitively with existing canonical interest key
+                canon_key = clean_t
+                for existing_k in list(p.signature_interests.keys()):
+                    if existing_k.lower() == low_t:
+                        canon_key = existing_k
+                        break
+                p.signature_interests[canon_key] = round(p.signature_interests.get(canon_key, 0.0) + 1.0 + max(0.0, valence), 2)
                 if len(p.signature_interests) > 24:
                     keep = sorted(p.signature_interests.items(), key=lambda x: x[1], reverse=True)[:24]
                     p.signature_interests = dict(keep)

@@ -134,7 +134,7 @@ def test_skill_tdd_register_invoke_and_tamper(tmp_path):
     assert "tamper_detected" in tamper_res["error"]
     assert reg2.skills["stat_calc_ok"].enabled is False
 
-    # Failing malicious candidate gets quarantined cleanly
+    # Failing malicious candidate gets quarantined immediately without retry
     bad_ok, _, bad_rep = synth.synthesize_and_verify(
         "rossz modul",
         skill_id="bad_mod_test",
@@ -142,7 +142,25 @@ def test_skill_tdd_register_invoke_and_tamper(tmp_path):
     )
     assert bad_ok is False
     assert bad_rep.passed is False
+    assert "policy_violation" in bad_rep.error_signature.lower()
     assert list((tmp_path / "skills" / "quarantine").glob("bad_mod_test_*.py"))
+
+    # Truncated syntax error classifies as syntax_error (NOT safety_block) & self-repairs
+    attempts = {"n": 0}
+    def _mock_repair_llm(_prompt: str) -> str:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return "```python\ndef run(context):\n    return {'ok': True, 'x': 'unterminated"
+        return "```python\nSKILL_META = {'name': 'repaired_fn', 'description': 'ok', 'triggers': ['rep']}\ndef run(context):\n    return {'ok': True, 'x': len(context)}"
+    synth_rep = SkillSynthesizer(registry=reg2, sandbox=sbx, safety_guard=guard, cortex_generate_fn=_mock_repair_llm)
+    rep_ok, _, _ = synth_rep.synthesize_and_verify("javított készség", skill_id="repaired_fn")
+    assert rep_ok is True
+    assert attempts["n"] == 2
+    syn_rep = sbx.verify_and_run("def run(c):\n    return {'x': 'abc")
+    assert syn_rep.error_signature.startswith("syntax_error:")
+    assert SelfReflectionEngine().analyzer.diagnose(
+        FailureSignal(source="sandbox", topic="t", strategy_id="skill_synthesis", error_signature=syn_rep.error_signature)
+    ).category.value == "sandbox_error"
 
 
 def test_hybrid_memory_and_2pc_rollback(tmp_path):

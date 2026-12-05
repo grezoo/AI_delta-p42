@@ -42,8 +42,13 @@ class SkillSynthesizer:
 
     @staticmethod
     def _extract_python_block(raw: str) -> str:
-        m = re.search(r"```(?:python)?\s*(.*?)```", raw or "", re.DOTALL | re.IGNORECASE)
-        return m.group(1).strip() if m else (raw or "").strip()
+        text = (raw or "").strip()
+        m = re.search(r"```(?:python)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
+        if m:
+            return m.group(1).strip()
+        text = re.sub(r"^```(?:python)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"```\s*$", "", text)
+        return text.strip()
 
     @staticmethod
     def _sanitize_skill_id(goal: str) -> str:
@@ -93,11 +98,13 @@ def run(context: dict) -> dict:
     def _generate_candidate(self, goal: str, skill_id: str, error_feedback: str = "") -> str:
         if self.cortex_generate_fn is not None:
             prompt = (
-                "FELADAT: Írj egy tiszta, önálló Python készség-modult.\n"
+                "FELADAT: Írj egy TÖMÖR (max 28 sor), tiszta Python készség-modult.\n"
                 "SZABÁLYOK:\n"
                 "- Csak stdlib (math, statistics, re, json, collections, itertools, numpy) használható.\n"
                 "- TILOS: os, sys, subprocess, socket, urllib, eval, exec, open.\n"
-                "- Kötelező: SKILL_META dict (name, description, triggers) és `def run(context: dict) -> dict` függvény.\n"
+                "- Kötelező: `SKILL_META` dict és `def run(context: dict) -> dict` függvény.\n"
+                "- FONTOS: A visszatérő `dict` MINDIG tartalmazza az `'ok': True` kulcsot, és `context.get(...)` alapértelmezést használj, hogy üres `{}` bemenet se dobjon hibát!\n"
+                "- CSAK tiszta Python kódot válaszolj, magyarázat nélkül!\n"
                 f"Cél: {goal}\nSkill ID: {skill_id}\n"
             )
             if error_feedback:
@@ -173,7 +180,7 @@ def run(context: dict) -> dict:
                 )
                 return ok_reg, reg_msg, rep
             last_err = rep.error_signature or "; ".join(rep.violations)
-            if "safety_violation" in last_err.lower() or "dlp" in last_err.lower():
+            if "policy_violation" in last_err.lower() or "dlp" in last_err.lower():
                 break
 
         if code:

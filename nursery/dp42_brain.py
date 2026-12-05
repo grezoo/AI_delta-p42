@@ -423,7 +423,7 @@ class SovereignBrain:
                         {"role": "system", "content": "Írj tiszta, biztonságos Python függvényt (`SKILL_META` + `def run(context: dict) -> dict`) kizárólag stdlib modulokkal."},
                         {"role": "user", "content": prompt[:1200]},
                     ],
-                    max_tokens=320,
+                    max_tokens=720,
                     temperature=0.2,
                 )
             return resp["choices"][0]["message"]["content"].strip()
@@ -1049,7 +1049,7 @@ class SovereignBrain:
                                 pass
                         else:
                             self._run_epistemic_search(search_q)
-                    if len(self._transient_episodes) >= 12 and not self._is_sleeping:
+                    if (len(self._transient_episodes) >= 8 or len(self.episodic_store.transient.snapshot()) >= 16) and not self._is_sleeping:
                         self._trigger_background_sleep(epochs=4)
                 with self._lock:
                     self._cortex_status = ready_label
@@ -1073,7 +1073,11 @@ class SovereignBrain:
     def _detect_implicit_curiosity_query(thought: str) -> str:
         """Extract topic keywords when P42 expresses curiosity without KERESÉS: tag."""
         curiosity_cues = ("kíváncsi vagyok", "nagyon érdekel", "érdekelne", "meg szeretném tudni", "utánanéznék")
-        skip = {"kíváncsi", "vagyok", "nagyon", "érdekel", "érdekelne", "szeretnék", "hogyan", "valódi", "tudok", "lehet"}
+        skip = {
+            "kíváncsi", "vagyok", "nagyon", "érdekel", "érdekelne", "szeretnék",
+            "hogyan", "valódi", "tudok", "lehet", "arra", "erre", "lehetne",
+            "lenne", "milyen", "miért", "mert", "több", "jobban", "egyre", "fejleszteni",
+        }
         for sent in re.split(r"(?<=[.!?])\s+", (thought or "").strip()):
             low = sent.lower()
             if any(c in low for c in curiosity_cues):
