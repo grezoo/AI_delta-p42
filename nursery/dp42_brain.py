@@ -16,9 +16,11 @@ Connects all Canon Stage-Gates (1-4):
 from __future__ import annotations
 
 from collections import deque
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 import json
 import logging
+import os
 from pathlib import Path
 import queue
 import re
@@ -313,6 +315,7 @@ class SovereignBrain:
         self._load_episodes()
 
         self._llm: Any = None
+        self._llm_uses_gpu: bool = False
         self._vlm_model: Any = None
         self._vlm_processor: Any = None
 
@@ -368,10 +371,14 @@ class SovereignBrain:
         if LLAMA_CPP_AVAILABLE and self._gguf_path is not None and self._gguf_path.exists():
             try:
                 gpu_layers = -1
+                self._llm_uses_gpu = bool(getattr(llama_cpp, "llama_supports_gpu_offload", lambda: False)())
+                n_cpus = os.cpu_count() or 8
                 self._llm = llama_cpp.Llama(
                     model_path=str(self._gguf_path),
                     n_ctx=2048,
                     n_gpu_layers=gpu_layers,
+                    n_threads=min(12, n_cpus),
+                    n_threads_batch=min(16, n_cpus),
                     verbose=False,
                 )
             except Exception as exc:
@@ -412,12 +419,15 @@ class SovereignBrain:
         except queue.Full:
             pass
 
+    def _llm_lock_ctx(self, high_priority: bool = False):
+        return self.gpu_arbiter.slot("LLM", high_priority=high_priority) if self._llm_uses_gpu else nullcontext()
+
     def _generate_code_with_cortex(self, prompt: str) -> str:
-        """Offline local LLM helper used by SkillSynthesizer under GPUArbiter lock."""
+        """Offline local LLM helper used by SkillSynthesizer under GPUArbiter lock when on GPU."""
         if self._llm is None:
             return ""
         try:
-            with self.gpu_arbiter.slot("LLM", high_priority=False):
+            with self._llm_lock_ctx(high_priority=False):
                 resp = self._llm.create_chat_completion(
                     messages=[
                         {"role": "system", "content": "Írj tiszta, biztonságos Python függvényt (`SKILL_META` + `def run(context: dict) -> dict`) kizárólag stdlib modulokkal."},
@@ -656,7 +666,11 @@ class SovereignBrain:
                     "bőr", "bőrű", "fül", "füleken", "arc", "arcú", "kéz", "fal", "játék", "állat",
                 }
                 sensory_hints: List[str] = []
-                if rec_p and rec_p != "nincs":
+                if (
+                    rec_p
+                    and rec_p != "nincs"
+                    and not rec_p.startswith(("Személy#", "Új Személy", "Ismeretlen"))
+                ):
                     sensory_hints.append(rec_p.split(" (")[0])
                 if not vis_hab and vis_p:
                     concrete = [
@@ -950,67 +964,72 @@ class SovereignBrain:
 
                 thought = ""
                 if self._llm is not None:
-                    with self.gpu_arbiter.slot("LLM", high_priority=(reason == "text_input")):
-                        resp = self._llm.create_chat_completion(
-                            messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
-                            max_tokens=520 if is_complex else (300 if reason == "text_input" else 180),
-                            temperature=0.22 if is_complex else min(0.72, temp_t),
-                            repeat_penalty=1.18,
-                        )
-                    thought = resp["choices"][0]["message"]["content"].strip()
-                    thought = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", thought).strip()
-
-                    # Quality Gate: detect echoing / unfinished / off-topic / English drift BEFORE emitting!
-                    poor_why = self._assess_thought_quality(thought, text_in, reason)
-                    if poor_why:
-                        fix_prompt = (
-                            f"Az előző válaszod hibás volt ({poor_why}): {thought[:160]}\n"
-                            "JAVÍTSD! Tilos megismételni a feladatot, tilos befejezetlen '...' mondat, kizárólag tiszta magyar megoldást/választ írj!\n"
-                            f"Kérdés: {text_in[:1600]}"
-                        )
-                        with self.gpu_arbiter.slot("LLM", high_priority=(reason == "text_input")):
-                            rep2 = self._llm.create_chat_completion(
-                                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": fix_prompt}],
-                                max_tokens=520 if is_complex else 260,
-                                temperature=0.15,
-                                repeat_penalty=1.22,
+                    use_external_puzzle = bool(
+                        is_complex
+                        and len(text_in) >= 320
+                        and self.dev_advisor_bridge.enable_external_apis
+                    )
+                    if use_external_puzzle:
+                        adv = self.dev_advisor_bridge.ask(
+                            AdvisorRequest(
+                                purpose=AdvisorPurpose.LEARNING,
+                                topic=f"Logikai tanulás: {text_in[:90]}",
+                                question=(
+                                    "Oldd meg pontosan, és vezesd le tömören magyarul (max 4 mondatban), "
+                                    f"hogy megtaníthassam magamnak:\n{text_in[:1800]}"
+                                ),
                             )
-                        cand2 = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", rep2["choices"][0]["message"]["content"].strip()).strip()
-                        if cand2 and not self._assess_thought_quality(cand2, text_in, reason):
-                            thought = cand2
-                        elif cand2 and len(cand2) > len(thought):
-                            thought = cand2
-
-                    # External teacher assistance ONLY for heavy reasoning tasks when local stays unsure/failed
-                    if is_complex and self.dev_advisor_bridge.enable_external_apis:
-                        still_poor = self._assess_thought_quality(thought, text_in, reason)
-                        uncertain = any(u in thought.lower() for u in ("nem tudom", "bizonytalan", "lehetetlen", "nem derül ki"))
-                        if still_poor or uncertain or len(text_in) >= 500:
-                            adv = self.dev_advisor_bridge.ask(
-                                AdvisorRequest(
-                                    purpose=AdvisorPurpose.LEARNING,
-                                    topic=f"Logikai tanulás: {text_in[:90]}",
-                                    question=(
-                                        "Oldd meg pontosan és vezesd le tömören magyarul (max 4 mondatban), "
-                                        f"hogy megtaníthassam magamnak:\n{text_in[:1800]}"
-                                    ),
-                                )
+                        )
+                        if adv.ok and adv.summary and adv.provider != "antigravity_bridge":
+                            thought = adv.summary[:900]
+                            self.hybrid_memory.record_experience(
+                                source=f"advisor_{adv.provider}",
+                                topic=self._active_topic,
+                                summary=f"Tanult megoldás ({adv.provider}): {thought[:240]}",
+                                vec_48d=embed_48d(thought),
+                                goal_type="LEARNING",
+                                action_taken="complex_puzzle_learn",
+                                strategy_id="peer_learning_bridge",
+                                outcome_status="success",
+                                valence=0.65,
+                                salience=0.88,
+                                promote_semantic=True,
                             )
-                            if adv.ok and adv.summary and adv.provider != "antigravity_bridge":
-                                thought = adv.summary[:900]
-                                self.hybrid_memory.record_experience(
-                                    source=f"advisor_{adv.provider}",
-                                    topic=self._active_topic,
-                                    summary=f"Tanult megoldás ({adv.provider}): {thought[:240]}",
-                                    vec_48d=embed_48d(thought),
-                                    goal_type="LEARNING",
-                                    action_taken="complex_puzzle_learn",
-                                    strategy_id="peer_learning_bridge",
-                                    outcome_status="success",
-                                    valence=0.65,
-                                    salience=0.88,
-                                    promote_semantic=True,
+
+                    if not thought:
+                        gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
+                            520 if is_complex else (240 if reason == "text_input" else 150)
+                        )
+                        with self._llm_lock_ctx(high_priority=(reason == "text_input")):
+                            resp = self._llm.create_chat_completion(
+                                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
+                                max_tokens=gen_tokens,
+                                temperature=0.22 if is_complex else min(0.72, temp_t),
+                                repeat_penalty=1.18,
+                            )
+                        thought = resp["choices"][0]["message"]["content"].strip()
+                        thought = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", thought).strip()
+
+                        # Quality Gate: detect echoing / unfinished / off-topic / English drift BEFORE emitting!
+                        poor_why = self._assess_thought_quality(thought, text_in, reason)
+                        if poor_why:
+                            fix_prompt = (
+                                f"Az előző válaszod hibás volt ({poor_why}): {thought[:160]}\n"
+                                "JAVÍTSD! Tilos megismételni a feladatot, tilos befejezetlen '...' mondat, kizárólag tiszta magyar megoldást/választ írj!\n"
+                                f"Kérdés: {text_in[:1600]}"
+                            )
+                            with self._llm_lock_ctx(high_priority=(reason == "text_input")):
+                                rep2 = self._llm.create_chat_completion(
+                                    messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": fix_prompt}],
+                                    max_tokens=200 if reason != "text_input" else 240,
+                                    temperature=0.15,
+                                    repeat_penalty=1.22,
                                 )
+                            cand2 = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", rep2["choices"][0]["message"]["content"].strip()).strip()
+                            if cand2 and not self._assess_thought_quality(cand2, text_in, reason):
+                                thought = cand2
+                            elif cand2 and len(cand2) > len(thought):
+                                thought = cand2
 
                     ready_label = f"CORTEX_READY ({self._gguf_path.name if self._gguf_path else 'gguf'}, T={temp_t:.2f})"
                 else:

@@ -76,10 +76,16 @@ class WorkingMemoryStack:
         self.suspended: Deque[TaskFrame] = deque(maxlen=4)
 
     def interrupt_with(self, new_task: TaskFrame, shield_threshold: float = 0.45) -> bool:
-        """Preempt foreground only when incoming salience exceeds task-shielding threshold."""
+        """Preempt foreground only when incoming salience exceeds active foreground & shielding threshold."""
         with self._lock:
             now = time.perf_counter()
-            if new_task.salience < shield_threshold and not self.foreground.is_background_mission:
+            fg_recent = (now - self.foreground.last_active_at) < max(self.resume_idle_s, 20.0)
+            eff_shield = (
+                max(float(shield_threshold), float(self.foreground.salience))
+                if (not self.foreground.is_background_mission and fg_recent)
+                else float(shield_threshold)
+            )
+            if new_task.salience < eff_shield and not self.foreground.is_background_mission:
                 return False
             # Push distinct interrupted foreground work onto suspended stack
             cur = self.foreground

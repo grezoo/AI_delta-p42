@@ -30,6 +30,7 @@ from nursery.self_reflection import FailureSignal, SelfReflectionEngine
 from nursery.skill_registry import SkillRegistry
 from nursery.skill_sandbox import SkillSandbox, SkillTestCase
 from nursery.skill_synthesizer import SkillSynthesizer
+from nursery.working_memory import TaskFrame
 from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest, DevAdvisorBridge
 
 
@@ -284,6 +285,17 @@ def test_self_reflection_and_identity_evolution(tmp_path):
     assert diag.category.value == "sandbox_error"
     assert mut is not None and mut.new_strategy_id != old_strat
     assert brain_wm.working_memory.foreground.active_strategy_id == mut.new_strategy_id
+
+    # Active CONVERSE task (salience=0.92) must not be preempted by lower-salience visual stimulus
+    assert brain_wm.working_memory.interrupt_with(
+        TaskFrame(goal_type="CONVERSE", topic="Einstein", subgoal="teszt", salience=0.92),
+        shield_threshold=0.40,
+    ) is True
+    assert brain_wm.working_memory.interrupt_with(
+        TaskFrame(goal_type="OBSERVE_WORLD", topic="Ismeretlen személy", subgoal="cam", salience=0.68),
+        shield_threshold=0.50,
+    ) is False
+    assert brain_wm.working_memory.foreground.goal_type == "CONVERSE"
 
     # Identity progression: BOLCSODE -> OVODA -> ISKOLA
     id_trk = PersonalityTracker(identity_path=tmp_path / "id.json")
