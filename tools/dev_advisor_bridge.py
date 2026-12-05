@@ -1,0 +1,361 @@
+"""
+================================================================================
+ΔP-42 DEV-ONLY EXTERNAL ADVISOR BRIDGE (Gemini / Groq / Grok / Antigravity)
+================================================================================
+Strictly implements User Alignment:
+- External APIs (Gemini, Groq, Grok/xAI) and IDE bridge are permitted ONLY for
+  development, learning, debugging, and skill review (`AdvisorPurpose`).
+- `enable_external_apis` defaults to `False`: ΔP-42 runtime NEVER depends on
+  external cloud models (`SovereignBrain` operates 100% autonomously offline).
+- Protects user credentials & banking secrets via `FinancialDLPFilter.sanitize_for_external`,
+  respects sliding-window billing caps (15 calls/hour), and logs requests cleanly
+  to `.ai_bridge/p42_dev_requests.jsonl` via `ProgrammerBridgeAdvisor`.
+================================================================================
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+import json
+import os
+from pathlib import Path
+import threading
+import time
+from typing import Any, Deque, Dict, List, Optional
+import urllib.error
+import urllib.request
+
+from nursery.safety_guard import FinancialDLPFilter
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CACHE_PATH = PROJECT_ROOT / "data" / "memory" / "dev_advisor_cache.json"
+DEFAULT_BRIDGE_LOG = PROJECT_ROOT / ".ai_bridge" / "p42_dev_requests.jsonl"
+
+
+class AdvisorPurpose(str, Enum):
+    DEV_HELP = "dev_help"
+    LEARNING = "learning"
+    SELF_UPGRADE = "self_upgrade"
+    SKILL_REVIEW = "skill_review"
+
+
+@dataclass
+class AdvisorRequest:
+    purpose: AdvisorPurpose
+    topic: str
+    question: str
+    error_context: str = ""
+    preferred_advisor: str = "auto"
+
+
+@dataclass
+class AdvisorResponse:
+    ok: bool
+    provider: str
+    purpose: str
+    summary: str
+    code_suggestion: str = ""
+    cached: bool = False
+    error: str = ""
+
+
+class KeyResolver:
+    """Reads API keys strictly from process env or local gitignored .env (never logged)."""
+
+    @staticmethod
+    def resolve(names: tuple[str, ...]) -> Optional[str]:
+        for k in names:
+            val = os.environ.get(k, "").strip()
+            if val:
+                return val
+        env_file = PROJECT_ROOT / ".env"
+        if env_file.exists():
+            try:
+                for line in env_file.read_text(encoding="utf-8").splitlines():
+                    s = line.strip()
+                    if not s or s.startswith("#") or "=" not in s:
+                        continue
+                    k, v = s.split("=", 1)
+                    if k.strip() in names and v.strip():
+                        return v.strip().strip("\"'")
+            except Exception:
+                pass
+        return None
+
+
+def _post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str], timeout_s: float = 8.0) -> Dict[str, Any]:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", **headers}, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        return json.loads(resp.read(262_144).decode("utf-8"))
+
+
+class GeminiAdvisor:
+    name = "gemini"
+
+    def __init__(self, model: str = "gemini-2.5-flash") -> None:
+        self.model = model
+
+    def is_available(self) -> bool:
+        return bool(KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY")))
+
+    def ask(self, prompt: str, timeout_s: float = 8.0) -> AdvisorResponse:
+        key = KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY"))
+        if not key:
+            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={key}"
+        try:
+            data = _post_json(
+                url,
+                {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"maxOutputTokens": 600, "temperature": 0.2},
+                },
+                headers={},
+                timeout_s=timeout_s,
+            )
+            cands = data.get("candidates", [])
+            txt = cands[0]["content"]["parts"][0]["text"] if cands else ""
+            return AdvisorResponse(ok=bool(txt), provider=self.name, purpose="learning", summary=txt[:1600])
+        except Exception as exc:
+            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=str(exc)[:140])
+
+
+class GroqAdvisor:
+    name = "groq"
+
+    def __init__(self, model: str = "llama-3.3-70b-versatile") -> None:
+        self.model = model
+
+    def is_available(self) -> bool:
+        return bool(KeyResolver.resolve(("GROQ_API_KEY",)))
+
+    def ask(self, prompt: str, timeout_s: float = 8.0) -> AdvisorResponse:
+        key = KeyResolver.resolve(("GROQ_API_KEY",))
+        if not key:
+            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
+        try:
+            data = _post_json(
+                "https://api.groq.com/openai/v1/chat/completions",
+                {
+                    "model": self.model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": 600,
+                    "temperature": 0.2,
+                },
+                headers={"Authorization": f"Bearer {key}"},
+                timeout_s=timeout_s,
+            )
+            txt = data["choices"][0]["message"]["content"]
+            return AdvisorResponse(ok=bool(txt), provider=self.name, purpose="learning", summary=txt[:1600])
+        except Exception as exc:
+            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=str(exc)[:140])
+
+
+class GrokAdvisor:
+    name = "grok"
+
+    def __init__(self, model: str = "grok-2-latest") -> None:
+        self.model = model
+
+    def is_available(self) -> bool:
+        return bool(KeyResolver.resolve(("XAI_API_KEY", "GROK_API_KEY")))
+
+    def ask(self, prompt: str, timeout_s: float = 8.0) -> AdvisorResponse:
+        key = KeyResolver.resolve(("XAI_API_KEY", "GROK_API_KEY"))
+        if not key:
+            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
+        try:
+            data = _post_json(
+                "https://api.x.ai/v1/chat/completions",
+                {
+                    "model": self.model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": 600,
+                    "temperature": 0.2,
+                },
+                headers={"Authorization": f"Bearer {key}"},
+                timeout_s=timeout_s,
+            )
+            txt = data["choices"][0]["message"]["content"]
+            return AdvisorResponse(ok=bool(txt), provider=self.name, purpose="learning", summary=txt[:1600])
+        except Exception as exc:
+            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=str(exc)[:140])
+
+
+class ProgrammerBridgeAdvisor:
+    """Offline development & learning queue connecting ΔP-42 directly to Antigravity."""
+
+    name = "antigravity_bridge"
+
+    def __init__(self, bridge_log: Path = DEFAULT_BRIDGE_LOG) -> None:
+        self.bridge_log = Path(bridge_log)
+
+    def is_available(self) -> bool:
+        return True
+
+    def ask(self, req: AdvisorRequest) -> AdvisorResponse:
+        try:
+            self.bridge_log.parent.mkdir(parents=True, exist_ok=True)
+            entry = {
+                "ts": time.time(),
+                "purpose": req.purpose.value,
+                "request": FinancialDLPFilter.sanitize_for_external(req.topic),
+                "question": FinancialDLPFilter.sanitize_for_external(req.question[:240]),
+                "goal": "LEARNING" if req.purpose == AdvisorPurpose.LEARNING else "DEV_UPGRADE",
+            }
+            with open(self.bridge_log, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            return AdvisorResponse(
+                ok=True,
+                provider=self.name,
+                purpose=req.purpose.value,
+                summary=f"Fejlesztési/tanulási kérés továbbítva a programozó felé: {entry['request']}",
+            )
+        except Exception as exc:
+            return AdvisorResponse(ok=False, provider=self.name, purpose=req.purpose.value, summary="", error=str(exc))
+
+
+class DevAdvisorBridge:
+    """Routes dev/learning-only advisor queries with strict DLP, rate caps, and offline fallback."""
+
+    def __init__(
+        self,
+        enable_external_apis: bool = False,
+        max_calls_per_hour: int = 15,
+        cache_path: Path = DEFAULT_CACHE_PATH,
+        bridge_log: Path = DEFAULT_BRIDGE_LOG,
+    ) -> None:
+        self.enable_external_apis = bool(enable_external_apis)
+        self.max_calls_per_hour = int(max(1, max_calls_per_hour))
+        self.cache_path = Path(cache_path)
+        self._lock = threading.RLock()
+        self._call_times: Deque[float] = deque(maxlen=64)
+        self._cache: Dict[str, Dict[str, Any]] = {}
+        self.gemini = GeminiAdvisor()
+        self.groq = GroqAdvisor()
+        self.grok = GrokAdvisor()
+        self.programmer = ProgrammerBridgeAdvisor(bridge_log=bridge_log)
+        self._load_cache()
+
+    def _load_cache(self) -> None:
+        if not self.cache_path.exists():
+            return
+        try:
+            self._cache = json.loads(self.cache_path.read_text(encoding="utf-8"))
+        except Exception:
+            self._cache = {}
+
+    def _save_cache(self) -> None:
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tid = threading.get_ident()
+            tmp = self.cache_path.with_name(f".{self.cache_path.name}.{tid}.tmp")
+            tmp.write_text(json.dumps(self._cache, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp, self.cache_path)
+        except Exception:
+            pass
+
+    def _within_rate_limit(self) -> bool:
+        now = time.time()
+        with self._lock:
+            while self._call_times and (now - self._call_times[0]) > 3600.0:
+                self._call_times.popleft()
+            if len(self._call_times) >= self.max_calls_per_hour:
+                return False
+            self._call_times.append(now)
+            return True
+
+    def ask(self, req: AdvisorRequest) -> AdvisorResponse:
+        if not isinstance(req.purpose, AdvisorPurpose):
+            return AdvisorResponse(
+                ok=False,
+                provider="blocked",
+                purpose=str(req.purpose),
+                summary="",
+                error="External advisors strictly restricted to DEV_HELP / LEARNING / SELF_UPGRADE / SKILL_REVIEW",
+            )
+
+        safe_topic = FinancialDLPFilter.sanitize_for_external(req.topic)
+        safe_q = FinancialDLPFilter.sanitize_for_external(req.question)
+        safe_err = FinancialDLPFilter.sanitize_for_external(req.error_context)
+        if "[BIZTONSÁGI SZŰRÉS:" in safe_topic or "[BIZTONSÁGI SZŰRÉS:" in safe_q:
+            return AdvisorResponse(
+                ok=False,
+                provider="dlp_blocked",
+                purpose=req.purpose.value,
+                summary="",
+                error="FinancialDLP blocked sensitive external query",
+            )
+
+        cache_key = f"{req.purpose.value}|{safe_topic[:80]}|{safe_q[:80]}"
+        with self._lock:
+            if cache_key in self._cache:
+                c = self._cache[cache_key]
+                return AdvisorResponse(
+                    ok=True,
+                    provider=c.get("provider", "cache"),
+                    purpose=req.purpose.value,
+                    summary=c.get("summary", ""),
+                    code_suggestion=c.get("code_suggestion", ""),
+                    cached=True,
+                )
+
+        if self.enable_external_apis and self._within_rate_limit():
+            prompt = (
+                f"Role: Advisory mentor for ΔP-42 AGI development ({req.purpose.value}).\n"
+                f"Topic: {safe_topic}\nQuestion: {safe_q}\n"
+            )
+            if safe_err:
+                prompt += f"Error/Trace: {safe_err}\n"
+
+            order = self._select_providers(req)
+            for prov in order:
+                if prov.is_available():
+                    resp = prov.ask(prompt)
+                    if resp.ok:
+                        resp.purpose = req.purpose.value
+                        with self._lock:
+                            self._cache[cache_key] = asdict(resp)
+                            self._save_cache()
+                        return resp
+
+        # Sovereign offline fallback: queue cleanly to Antigravity bridge
+        return self.programmer.ask(
+            AdvisorRequest(
+                purpose=req.purpose,
+                topic=safe_topic,
+                question=safe_q,
+                error_context=safe_err,
+            )
+        )
+
+    def _select_providers(self, req: AdvisorRequest) -> List[Any]:
+        pref = (req.preferred_advisor or "auto").lower()
+        if pref == "gemini":
+            return [self.gemini, self.groq, self.grok]
+        if pref == "groq":
+            return [self.groq, self.gemini, self.grok]
+        if pref == "grok":
+            return [self.grok, self.gemini, self.groq]
+        if req.purpose in (AdvisorPurpose.SKILL_REVIEW, AdvisorPurpose.SELF_UPGRADE):
+            return [self.gemini, self.grok, self.groq]
+        return [self.groq, self.gemini, self.grok]
+
+    def ask_for_learning(
+        self,
+        topic: str,
+        error_context: str = "",
+        purpose: str = "learning",
+    ) -> AdvisorResponse:
+        purp = AdvisorPurpose(purpose) if purpose in {p.value for p in AdvisorPurpose} else AdvisorPurpose.LEARNING
+        return self.ask(
+            AdvisorRequest(
+                purpose=purp,
+                topic=topic,
+                question=f"Adj tömör mérnöki/tudományos útmutatást a témában: {topic}",
+                error_context=error_context,
+            )
+        )

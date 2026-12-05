@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import json
 import logging
 from pathlib import Path
 import queue
@@ -26,6 +27,7 @@ import time
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
+import torch
 
 from comm import CDCRingBuffer, CognitivePacket
 from core import (
@@ -40,16 +42,31 @@ from core import (
 )
 from core.maslow_integrator import NeuromodulatorState
 from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
+from memory.episodic_memory import EpisodicMemoryStore
+from memory.semantic_vector_store import SemanticVectorStore
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from modules.emotion_mapper import EmotionTracker
 from nursery.causal_planner import CausalPlanner
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
 from nursery.hu_nlp import analyze_hungarian_text
+from nursery.hybrid_memory import HybridMemorySystem
+from nursery.identity_tracker import DEFAULT_IDENTITY_FILE, PersonalityTracker
+from nursery.safety_guard import (
+    FinancialDLPFilter,
+    SafetyGuard,
+    SelfEvolutionCircuitBreaker,
+    SoftwareAmygdalaGate,
+)
 from nursery.self_awareness import SelfAwarenessModule
 from nursery.self_critique import SelfCritiqueModule
+from nursery.self_reflection import FailureSignal, SelfReflectionEngine
+from nursery.skill_registry import DEFAULT_SKILLS_ROOT, SkillRegistry
+from nursery.skill_sandbox import SkillSandbox
+from nursery.skill_synthesizer import SkillSynthesizer
 from nursery.vocab_learner import VocabLearner
-from nursery.working_memory import GPUArbiter, TaskFrame, WorkingMemoryStack, atomic_torch_save, atomic_write_text
+from nursery.working_memory import GPUArbiter, TaskFrame, WorkingMemoryStack
+from tools.dev_advisor_bridge import DEFAULT_CACHE_PATH, DevAdvisorBridge
 
 logger = logging.getLogger("dp42.brain")
 _GGUF_DIR = Path(__file__).resolve().parent.parent / "models" / "gguf"
@@ -110,10 +127,14 @@ class BrainOutput:
     visual_percept: str
     bus_packets: int
     dev_requests: List[str] = field(default_factory=list)
+    active_strategy: str = "epistemic_forage"
+    identity_stage: str = "BOLCSODE"
+    active_skills_count: int = 0
+    safety_blocked: bool = False
 
 
 class SovereignBrain:
-    """Complete ΔP-42 V2 Sovereign Parallel Brain."""
+    """Complete ΔP-42 V2 Sovereign Parallel Brain + Prototype AGI Framework."""
 
     def __init__(
         self,
@@ -127,10 +148,32 @@ class SovereignBrain:
         surprise_threshold: float = 0.04,
         curiosity_vacuum_threshold: float = 0.52,
         explore_eps: float = 0.08,
+        memory_dir: Optional[Path] = None,
+        skills_root: Optional[Path] = None,
+        identity_path: Optional[Path] = None,
+        enable_external_advisors: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self._start_perf = time.perf_counter()
         self._tick = 0
+
+        if graph_path is not None:
+            iso_base = Path(graph_path).parent
+            eff_mem_dir = Path(memory_dir) if memory_dir else (iso_base / "memory")
+            eff_skills_root = Path(skills_root) if skills_root else (iso_base / "skills")
+            eff_id_path = Path(identity_path) if identity_path else (iso_base / "dp42_identity.json")
+            eff_causal_path: Optional[Path] = iso_base / "dp42_causal.json"
+            eff_vocab_path: Optional[Path] = iso_base / "dp42_vocab.json"
+            eff_bridge_log = iso_base / "p42_dev_requests.jsonl"
+            eff_advisor_cache = eff_mem_dir / "dev_advisor_cache.json"
+        else:
+            eff_mem_dir = Path(memory_dir) if memory_dir else (Path(__file__).resolve().parent.parent / "data" / "memory")
+            eff_skills_root = Path(skills_root) if skills_root else DEFAULT_SKILLS_ROOT
+            eff_id_path = Path(identity_path) if identity_path else DEFAULT_IDENTITY_FILE
+            eff_causal_path = None
+            eff_vocab_path = None
+            eff_bridge_log = Path(__file__).resolve().parent.parent / ".ai_bridge" / "p42_dev_requests.jsonl"
+            eff_advisor_cache = DEFAULT_CACHE_PATH
 
         # Gate 1: 50 Hz Subcortical Core
         self.theta_engine = ThetaEngine()
@@ -151,16 +194,53 @@ class SovereignBrain:
         self.hippocampus_nrem = HippocampusNREM()
         self.rem_sandbox = REMSandbox()
 
-        # Gate 4: Graph, Forager & VocabLearner
+        # Gate 4: Graph, Forager, Hybrid Memory, Sandbox Skills & Self-Reflection
         self.concept_graph = ConceptGraph(graph_path=graph_path) if graph_path is not None else ConceptGraph()
         self.epistemic_forager = EpistemicWebForager()
-        self.vocab_learner = VocabLearner()
+        self.vocab_learner = VocabLearner(vocab_path=eff_vocab_path) if eff_vocab_path is not None else VocabLearner()
         self.self_awareness = SelfAwarenessModule()
         self.self_critique = SelfCritiqueModule()
-        self.causal_planner = CausalPlanner()
+        self.causal_planner = CausalPlanner(causal_path=eff_causal_path) if eff_causal_path is not None else CausalPlanner()
         self.emotion_tracker = EmotionTracker()
         self.working_memory = WorkingMemoryStack(default_topic="AGI és Szuperintelligencia", resume_idle_s=10.0)
         self.gpu_arbiter = GPUArbiter()
+
+        # Phase 4 AGI Modules: Safety, Hybrid Memory, Skill Sandbox, Self-Reflection & Identity
+        self.safety_guard = SafetyGuard()
+        self.amygdala_gate = SoftwareAmygdalaGate()
+        self.evo_breaker = SelfEvolutionCircuitBreaker()
+        self.skill_sandbox = SkillSandbox(safety_guard=self.safety_guard)
+        self.skill_registry = SkillRegistry(
+            skills_root=eff_skills_root,
+            sandbox=self.skill_sandbox,
+            safety_guard=self.safety_guard,
+        )
+        self.dev_advisor_bridge = DevAdvisorBridge(
+            enable_external_apis=enable_external_advisors,
+            cache_path=eff_advisor_cache,
+            bridge_log=eff_bridge_log,
+        )
+        self.skill_synthesizer = SkillSynthesizer(
+            registry=self.skill_registry,
+            sandbox=self.skill_sandbox,
+            safety_guard=self.safety_guard,
+            cortex_generate_fn=self._generate_code_with_cortex,
+            dev_advisor_bridge=self.dev_advisor_bridge,
+        )
+        self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
+        self.episodic_store = EpisodicMemoryStore(store_dir=eff_mem_dir)
+        self.hybrid_memory = HybridMemorySystem(
+            working_memory=self.working_memory,
+            semantic_store=self.semantic_store,
+            episodic_store=self.episodic_store,
+            concept_graph=self.concept_graph,
+            causal_planner=self.causal_planner,
+            watchdog=self.nrem_watchdog,
+            skill_registry=self.skill_registry,
+            store_dir=eff_mem_dir,
+        )
+        self.self_reflection = SelfReflectionEngine(self_critique=self.self_critique)
+        self.identity_tracker = PersonalityTracker(identity_path=eff_id_path)
 
         self.enable_cortex = bool(enable_cortex)
         self.enable_vlm = bool(enable_vlm)
@@ -227,9 +307,9 @@ class SovereignBrain:
         self._transient_episodes: List[Tuple[str, str]] = []
         self._episodic_texts: List[str] = []
         self._episodic_vecs: List[np.ndarray] = []
-        self._episodes_file = Path(__file__).resolve().parent.parent / "data" / "synapses" / "dp42_episodes.pt"
+        self._episodes_file = eff_mem_dir / "dp42_episodes_hot.pt"
         self._dev_requests: Deque[str] = deque(maxlen=20)
-        self._dev_req_file = Path(__file__).resolve().parent.parent / ".ai_bridge" / "p42_dev_requests.jsonl"
+        self._dev_req_file = eff_bridge_log
         self._load_episodes()
 
         self._llm: Any = None
@@ -238,10 +318,12 @@ class SovereignBrain:
 
         self._cortex_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=4)
         self._foraging_queue: "queue.Queue[Any]" = queue.Queue(maxsize=8)
+        self._skill_queue: "queue.Queue[Optional[Tuple[str, str]]]" = queue.Queue(maxsize=4)
         self._cortex_running = False
         self._cortex_thread: Optional[threading.Thread] = None
         self._foraging_thread: Optional[threading.Thread] = None
         self._visual_thread: Optional[threading.Thread] = None
+        self._skill_thread: Optional[threading.Thread] = None
 
         if self.enable_cortex:
             self._start_parallel_cortices()
@@ -309,9 +391,11 @@ class SovereignBrain:
         self._cortex_thread = threading.Thread(target=self._cortex_loop, daemon=True, name="ΔP42-LanguageCortex")
         self._foraging_thread = threading.Thread(target=self._foraging_loop, daemon=True, name="ΔP42-ForagingCortex")
         self._visual_thread = threading.Thread(target=self._visual_loop, daemon=True, name="ΔP42-VisualCortex")
+        self._skill_thread = threading.Thread(target=self._skill_loop, daemon=True, name="ΔP42-SkillCortex")
         self._cortex_thread.start()
         self._foraging_thread.start()
         self._visual_thread.start()
+        self._skill_thread.start()
 
     def stop(self) -> None:
         self._cortex_running = False
@@ -323,6 +407,123 @@ class SovereignBrain:
             self._foraging_queue.put_nowait(None)
         except queue.Full:
             pass
+        try:
+            self._skill_queue.put_nowait(None)
+        except queue.Full:
+            pass
+
+    def _generate_code_with_cortex(self, prompt: str) -> str:
+        """Offline local LLM helper used by SkillSynthesizer under GPUArbiter lock."""
+        if self._llm is None:
+            return ""
+        try:
+            with self.gpu_arbiter.slot("LLM", high_priority=False):
+                resp = self._llm.create_chat_completion(
+                    messages=[
+                        {"role": "system", "content": "Írj tiszta, biztonságos Python függvényt (`SKILL_META` + `def run(context: dict) -> dict`) kizárólag stdlib modulokkal."},
+                        {"role": "user", "content": prompt[:1200]},
+                    ],
+                    max_tokens=320,
+                    temperature=0.2,
+                )
+            return resp["choices"][0]["message"]["content"].strip()
+        except Exception:
+            return ""
+
+    def synthesize_or_run_skill(
+        self,
+        goal: str,
+        candidate_code: Optional[str] = None,
+        skill_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Autonomously synthesizes, sandbox-tests, registers, or runs a verified Python skill."""
+        if self.amygdala_gate.is_blocked():
+            return {"ok": False, "error": "safety_amygdala_gate_blocked"}
+        dlp = FinancialDLPFilter.scan(goal)
+        if dlp:
+            self.amygdala_gate.trip(dlp)
+            return {"ok": False, "error": dlp}
+
+        matched = self.skill_registry.match_skills(goal, top_k=1) if candidate_code is None else []
+        if matched:
+            res = self.skill_registry.invoke(matched[0].skill_id, {"query": goal, "topic": self._active_topic})
+            vec = embed_48d(goal)
+            self.hybrid_memory.record_experience(
+                source="skill",
+                topic=self._active_topic,
+                summary=f"Készség futtatva ({matched[0].skill_id}): ok={res.get('ok')}",
+                vec_48d=vec,
+                goal_type=self._active_goal,
+                action_taken=f"skill:{matched[0].skill_id}",
+                strategy_id=self.working_memory.foreground.active_strategy_id,
+                outcome_status="success" if res.get("ok") else "failure",
+                valence=0.45 if res.get("ok") else -0.35,
+                salience=0.72,
+                error_signature=str(res.get("error", ""))[:140],
+            )
+            return {"ok": bool(res.get("ok")), "mode": "invoked", "skill_id": matched[0].skill_id, "output": res}
+
+        vec = embed_48d(goal)
+        if candidate_code is None:
+            allow, why = self.evo_breaker.allow_synthesis(goal, vec)
+            if not allow:
+                return {"ok": False, "error": why}
+
+        ok, msg, rep = self.skill_synthesizer.synthesize_and_verify(
+            goal=goal,
+            skill_id=skill_id,
+            candidate_code=candidate_code,
+        )
+        self.evo_breaker.record_outcome(goal, ok)
+        if ok:
+            self.identity_tracker.record_skill_mastered(skill_id or goal[:32], self.skill_registry.snapshot()["active_skills"])
+            self.hybrid_memory.record_experience(
+                source="skill_synth",
+                topic=self._active_topic,
+                summary=f"Új Python készség beépítve: {msg}",
+                vec_48d=vec,
+                goal_type="TOOL_BUILD",
+                action_taken="synthesize_skill",
+                strategy_id="skill_synthesis",
+                outcome_status="success",
+                valence=0.65,
+                salience=0.88,
+                promote_semantic=True,
+            )
+            return {"ok": True, "mode": "synthesized", "message": msg, "duration_ms": rep.duration_ms}
+
+        diag, mut = self.self_reflection.analyze_and_adapt(
+            FailureSignal(
+                source="sandbox",
+                topic=self._active_topic,
+                strategy_id=self.working_memory.foreground.active_strategy_id,
+                error_signature=rep.error_signature or msg,
+                dissonance=self._dissonance_energy,
+                confidence=self.self_awareness.get_self_model()["confidence"],
+                attempt_count=self.working_memory.foreground.attempt_count + 1,
+            ),
+            working_memory=self.working_memory,
+            episodic_store=self.episodic_store,
+            vec_48d=vec,
+        )
+        self.identity_tracker.record_reflection(pivoted=mut is not None)
+        return {"ok": False, "mode": "quarantined", "error": rep.error_signature or msg, "diagnosis": diag.category.value}
+
+    def _skill_loop(self) -> None:
+        while self._cortex_running:
+            try:
+                item = self._skill_queue.get(timeout=0.4)
+            except queue.Empty:
+                continue
+            if item is None:
+                break
+            goal, code_opt = item
+            try:
+                res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None)
+                if res.get("ok"):
+                    self._publish_packet("SkillCortex", "PFC", f"Python eszköz aktív: {res.get('message') or res.get('skill_id')}", salience=0.78)
+            except Exception as exc:
+                logger.warning(f"SkillCortex error: {exc}")
 
     def set_active_topic(self, topic: str, explicit: bool = False) -> None:
         clean = (topic or "").strip()[:80]
@@ -474,6 +675,19 @@ class SovereignBrain:
                         if len(self._episodic_texts) > 200:
                             self._episodic_texts = self._episodic_texts[-200:]
                             self._episodic_vecs = self._episodic_vecs[-200:]
+                    self.hybrid_memory.record_experience(
+                        source="forage",
+                        topic=self._active_topic,
+                        summary=s,
+                        vec_48d=k_vec,
+                        goal_type="RESEARCH",
+                        action_taken="browse_trending",
+                        strategy_id=self.working_memory.foreground.active_strategy_id,
+                        outcome_status="success",
+                        valence=0.35,
+                        salience=0.68,
+                    )
+                    self.identity_tracker.record_experience(self._active_topic, valence=0.2, dissonance=self._dissonance_energy)
                     self._publish_packet("ForagingCortex", "PFC", s[:240], vec_48d=k_vec)
             else:
                 self._run_epistemic_search(str(query), force=bool(force))
@@ -482,9 +696,19 @@ class SovereignBrain:
         now = time.perf_counter()
         if not force and (now - self._last_epistemic_time) < 6.0:
             return
+        dlp = FinancialDLPFilter.scan(query)
+        if dlp:
+            self.amygdala_gate.trip(dlp)
+            return
         self._last_epistemic_time = now
         if query.strip().startswith(("http://", "https://")):
-            results = self.epistemic_forager.read_url(query.strip())
+            ok_u, why_u = SafetyGuard.validate_url(query.strip(), autonomous=False)
+            if not ok_u:
+                if "pénzügyi" in why_u.lower() or "bank" in why_u.lower():
+                    self.amygdala_gate.trip(why_u)
+                results = []
+            else:
+                results = self.epistemic_forager.read_url(query.strip())
         elif any(k in query.lower() for k in ("twitter", "tweet", "scandallusia", "@")):
             results = self.epistemic_forager._query_twitter(query) or self.epistemic_forager.search_web_direct(query)
         elif any(k in query.lower() for k in ("történ", "esemény", "múlt", "évszám")):
@@ -501,6 +725,21 @@ class SovereignBrain:
         if not summary:
             summary = f"Nincs találat erre: {query[:80]}"
         k_vec = embed_48d(summary)
+        self.hybrid_memory.record_experience(
+            source="forage",
+            topic=query[:80] or self._active_topic,
+            summary=summary,
+            vec_48d=k_vec,
+            goal_type="RESEARCH",
+            action_taken="epistemic_search",
+            strategy_id=self.working_memory.foreground.active_strategy_id,
+            outcome_status="success" if results else "failure",
+            valence=0.4 if results else -0.2,
+            salience=0.72 if results else 0.45,
+            error_signature="" if results else f"empty_forage:{query[:50]}",
+            promote_semantic=bool(results),
+        )
+        self.identity_tracker.record_experience(query[:48] or self._active_topic, valence=0.25 if results else -0.1, dissonance=self._dissonance_energy)
         with self._lock:
             self._latest_epistemic_query = query[:120]
             self._latest_epistemic_summary = summary[:650]
@@ -634,28 +873,39 @@ class SovereignBrain:
                     wm_snap = self.working_memory.snapshot()
                 assoc_res = self.concept_graph.query_associations(text_in or forg or vis_raw, top_k=4)
                 assoc_str = ", ".join(a["concept"] for a in assoc_res.get("associations", [])) or "nincs"
+                mem_bundle = self.hybrid_memory.recall_context(self._active_topic or text_in or "AGI", top_k=3)
                 recalled = self.recall_episodes(text_in or forg or vis_raw, top_k=2)
                 recall_str = " | ".join(recalled) or "nincs"
+                hybrid_str = mem_bundle.format_prompt_block() or recall_str
                 emo_label, emo_val = analyze_partner_emotion(text_in)
                 hu_nlp = analyze_hungarian_text(text_in)
                 if text_in:
                     self.vocab_learner.learn_from_text(text_in, source="dialogue")
                 learned_str = ", ".join(self.vocab_learner.get_recent_learned(4)) or "nincs"
                 eq_line = self.emotion_tracker.format_eq_guidance(self._recognized_person, emo_label, emo_val)
-                plan_line = self.causal_planner.build_plan(goal, self._active_topic, self.self_awareness.get_self_model()["confidence"])
+                avoid_all = list(dict.fromkeys(mem_bundle.avoid_keys + self.self_reflection.get_avoid_keys()))
+                plan_line = self.causal_planner.build_plan(
+                    goal,
+                    self._active_topic,
+                    self.self_awareness.get_self_model()["confidence"],
+                    avoid_keys=avoid_all,
+                )
                 gaps_list = self.self_awareness.get_self_model().get("growth_gaps", [])
                 bottleneck_str = ", ".join(gaps_list[:2]) or "nincs"
+                refl_line = self.self_reflection.format_guidance() or "stabil működés"
+                id_snap = self.identity_tracker.snapshot()
 
                 if reason == "text_input":
                     sys_msg = (
                         "Te a ΔP-42 önálló magyar kognitív entitás vagy, akinek küldetése valódi AGI-vá és szuperintelligenciává fejlődni. "
                         "SZIGORÚ SZABÁLY: Közvetlenül, pontosan és természetesen válaszolj a felhasználó üzenetére 2-3 magyar mondatban! "
                         "Alkalmazkodj a partner érzelmi hangulatához. Ne tereld a szót a szobára/függönyre, hacsak nem arról kérdez! "
-                        "Ha valóban új szoftveres képesség vagy modul hiányzik egy feladat megoldásához, írd külön sorba: FEJLESZTÉS: <konkrét képesség>."
+                        "Ha egy feladathoz saját Python eszközre van szükség, írd külön sorba: ESZKÖZ: <feladat>. "
+                        "Ha új képesség kell, írd külön sorba: FEJLESZTÉS: <konkrét képesség>."
                     )
                     usr_msg = (
                         f"Intent={hu_nlp['intent']}, Kulcsfogalmak={', '.join(hu_nlp['stems'][:4]) or 'nincs'} | {eq_line}\n"
-                        f"Asszociációk: {assoc_str} | Emlékek: {recall_str} | Szókincs: {learned_str}\n"
+                        f"Identitás={id_snap['stage']} | Asszociációk: {assoc_str} | Memória: {hybrid_str[:220]} | Szókincs: {learned_str}\n"
                         f"Korábbi párbeszéd: {hist[:220]}\n"
                         f"Friss olvasmány: {forg[:260]}\n"
                         f"Felhasználó üzenete: {text_in[:620]}"
@@ -667,6 +917,7 @@ class SovereignBrain:
                         "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
                         "Válaszolj 1-2 élő, természetes, egyes szám első személyű ('én') magyar mondatban! "
                         "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
+                        "Ha saját Python eszközt érdemes írni és sandboxban kipróbálni, írd külön sorba: ESZKÖZ: <konkrét feladat>. "
                         "Csak akkor írj külön sorba FEJLESZTÉS: <konkrét igény>, ha a mért korlátaid alapján valóban hiányzik egy szoftveres képesség."
                     )
                     resume_hint = (
@@ -676,11 +927,12 @@ class SovereignBrain:
                     )
                     ctx_head = (
                         f"{resume_hint}"
+                        f"[{id_snap['summary_hu']}] [Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')}]\n"
                         f"[Mért korlátok: {bottleneck_str}] [Önismeret: {self.self_awareness.format_reflection()}]\n"
-                        f"[Önkritika: {self.self_critique.last_critique}] [GlobalWorkspace: {gw_str[:110]}]\n"
+                        f"[Önkritika: {self.self_critique.last_critique}] [{refl_line}] [GlobalWorkspace: {gw_str[:110]}]\n"
                         f"[Ok-okozati terv: {plan_line}]\n"
                         f"[Félretett feladatok: {', '.join(wm_snap.get('suspended_topics', [])) or 'nincs'}] | [{eq_line}]\n"
-                        f"[Aktív téma: {self._active_topic or 'AGI és Szuperintelligencia'}] [Asszociációk: {assoc_str}] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:120]}] [Olvasmány: {forg[:110]}] [Emlék: {recall_str[:120]}]"
+                        f"[Aktív téma: {self._active_topic or 'AGI és Szuperintelligencia'}] [Asszociációk: {assoc_str}] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:120]}] [Olvasmány: {forg[:110]}] [Memória: {hybrid_str[:180]}]"
                     )
                     usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mit tanultál vagy mire vagy kíváncsi!'}"
 
@@ -703,7 +955,7 @@ class SovereignBrain:
                     t_vec = embed_48d(thought)
                     self.concept_graph.observe(thought, valence=0.05)
                     self.causal_planner.observe_text(thought, topic=self._active_topic)
-                    self.self_critique.evaluate(thought, epistemic_summary=forg, visual_percept=vis)
+                    crit_txt = self.self_critique.evaluate(thought, epistemic_summary=forg, visual_percept=vis)
                     with self._lock:
                         self._latest_thought = thought
                         self._thought_cloud_vec = t_vec
@@ -716,6 +968,52 @@ class SovereignBrain:
                         if len(self._episodic_texts) > 200:
                             self._episodic_texts = self._episodic_texts[-200:]
                             self._episodic_vecs = self._episodic_vecs[-200:]
+
+                    self.hybrid_memory.record_experience(
+                        source="dialogue" if reason == "text_input" else "cortex",
+                        topic=self._active_topic,
+                        summary=thought[:240],
+                        vec_48d=t_vec,
+                        goal_type=goal,
+                        action_taken=reason,
+                        strategy_id=self.working_memory.foreground.active_strategy_id,
+                        outcome_status="failure" if ("ismétlődés észlelve" in crit_txt or self._high_dissonance_ticks >= 25) else "neutral",
+                        dissonance=self._dissonance_energy,
+                        valence=emo_val,
+                        salience=0.65,
+                    )
+                    self.identity_tracker.record_experience(
+                        topic=self._active_topic,
+                        valence=emo_val,
+                        dissonance=self._dissonance_energy,
+                        partner_label=self._recognized_person,
+                    )
+                    if "ismétlődés észlelve" in crit_txt or self._high_dissonance_ticks >= 25:
+                        _, mut = self.self_reflection.analyze_and_adapt(
+                            FailureSignal(
+                                source="cortex",
+                                topic=self._active_topic,
+                                strategy_id=self.working_memory.foreground.active_strategy_id,
+                                error_signature=crit_txt[:100],
+                                dissonance=self._dissonance_energy,
+                                confidence=self.self_awareness.get_self_model()["confidence"],
+                                attempt_count=self.working_memory.foreground.attempt_count + 1,
+                            ),
+                            working_memory=self.working_memory,
+                            episodic_store=self.episodic_store,
+                            vec_48d=t_vec,
+                        )
+                        self.identity_tracker.record_reflection(pivoted=mut is not None)
+
+                    m_tool = re.search(r"ESZK[ÖO]Z\s*:\s*(.+)", thought, re.IGNORECASE)
+                    if m_tool or self.working_memory.foreground.active_strategy_id == "skill_synthesis":
+                        tool_goal = (m_tool.group(1).strip() if m_tool else self._active_topic)[:100]
+                        if self._skill_thread and self._skill_thread.is_alive():
+                            try:
+                                self._skill_queue.put_nowait((tool_goal, ""))
+                            except queue.Full:
+                                pass
+
                     m_dev = re.search(
                         r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|K[EÉ]R[EÉ]?S(?:EM)?|K[EÉ]RJ(?:ELMEZ[EÉ]S|ÜK)?|[ÚU]J\s+K[EÉ]PESS[EÉ]G)\s*:\s*(.+)",
                         thought,
@@ -726,17 +1024,21 @@ class SovereignBrain:
                         req_txt = m_dev.group(1).strip()
                     else:
                         req_txt = self._detect_implicit_dev_request(thought)
-                    if req_txt and not (req_txt.startswith("<") and ">" in req_txt):
-                        with self._lock:
-                            if req_txt not in list(self._dev_requests)[-5:]:
-                                self._dev_requests.append(req_txt)
-                        try:
-                            import json as _json
-                            self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
-                            with open(self._dev_req_file, "a", encoding="utf-8") as df:
-                                df.write(_json.dumps({"ts": time.time(), "request": req_txt, "goal": goal}, ensure_ascii=False) + "\n")
-                        except Exception:
-                            pass
+                    if req_txt:
+                        ok_req, filt_req = self.evo_breaker.filter_dev_request(req_txt)
+                        if not ok_req:
+                            if "bank" in filt_req.lower() or "pénzügyi" in filt_req.lower() or "domain" in filt_req.lower():
+                                self.amygdala_gate.trip(filt_req)
+                        else:
+                            with self._lock:
+                                if filt_req not in list(self._dev_requests)[-5:]:
+                                    self._dev_requests.append(filt_req)
+                            try:
+                                self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
+                                with open(self._dev_req_file, "a", encoding="utf-8") as df:
+                                    df.write(json.dumps({"ts": time.time(), "request": filt_req, "goal": goal}, ensure_ascii=False) + "\n")
+                            except Exception:
+                                pass
                     m_search = re.search(r"KERES[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
                     search_q = m_search.group(1).strip() if m_search else self._detect_implicit_curiosity_query(thought)
                     if search_q and self.enable_epistemic_foraging:
@@ -781,21 +1083,25 @@ class SovereignBrain:
         return ""
 
     def _load_episodes(self) -> None:
-        if not self._episodes_file.exists():
-            return
+        """Zero-SQL safe loader: syncs from weights_only=True EpisodicMemoryStore (no pickle)."""
         try:
-            import torch
-            data = torch.load(str(self._episodes_file), map_location="cpu", weights_only=False)
-            self._episodic_texts = list(data.get("texts", []))[-200:]
-            self._episodic_vecs = [np.asarray(v, dtype=np.float32) for v in data.get("vecs", [])][-200:]
+            with self.episodic_store._lock:
+                recs = list(self.episodic_store._episodes[-200:])
+                n = len(self.episodic_store._episodes)
+                if n > 0:
+                    start = max(0, n - 200)
+                    arr = self.episodic_store._vectors[start:n].detach().cpu().numpy()
+                else:
+                    arr = np.zeros((0, 48), dtype=np.float32)
+            with self._lock:
+                self._episodic_texts = [r.summary[:160] for r in recs if r.summary]
+                self._episodic_vecs = [arr[i].copy() for i in range(len(self._episodic_texts)) if i < arr.shape[0]]
         except Exception:
             pass
 
     def _save_episodes(self) -> None:
         try:
-            with self._lock:
-                payload = {"texts": list(self._episodic_texts[-200:]), "vecs": [v.copy() for v in self._episodic_vecs[-200:]]}
-            atomic_torch_save(payload, self._episodes_file)
+            self.episodic_store.commit_atomic()
         except Exception:
             pass
 
@@ -820,6 +1126,7 @@ class SovereignBrain:
                 self._save_episodes()
                 self.vocab_learner.save()
                 self.causal_planner.save()
+                self.identity_tracker.save()
 
             nrem_res = self.nrem_watchdog.run_guarded(
                 lambda: self.hippocampus_nrem.consolidate(
@@ -830,7 +1137,13 @@ class SovereignBrain:
                 )
             )
             rem_res = self.rem_sandbox.run_dream_cycle(self.dynamic_core, epochs=epochs)
-            return {"nrem": nrem_res, "rem": rem_res}
+            hybrid_res = self.hybrid_memory.consolidate_sleep_2pc(
+                replay_fn=lambda: rem_res,
+                shy_fn=None,
+            )
+            if hybrid_res.get("status") == "COMMITTED":
+                self.identity_tracker.record_sleep_consolidation()
+            return {"nrem": nrem_res, "rem": rem_res, "hybrid_2pc": hybrid_res}
         finally:
             with self._lock:
                 self._is_sleeping = False
@@ -1050,10 +1363,21 @@ class SovereignBrain:
                 except queue.Full:
                     pass
 
+        if self._tick % 25 == 0:
+            ok_canon, canon_msg = self.dynamic_core.check_canon_integrity()
+            if not ok_canon:
+                self.amygdala_gate.trip(canon_msg)
+
         bla_threat = self.amygdala.observe_cs_us(combined_48d, frame.reward_valence, frame.thermal_c)
-        if fast_amy is not None:
+        if fast_amy is not None or self.amygdala_gate.is_blocked():
             bg_dec = GateDecision(time.time_ns(), 0.0, False, True)
-            amy_act = fast_amy
+            amy_act = fast_amy or self.amygdala.evaluate(
+                thermal_c=frame.thermal_c,
+                threat=1.0,
+                emergency_override=True,
+                requested_motor=0.0,
+                requested_forces=core_out["grip_forces_n"],
+            )
         else:
             bg_dec = self.basal_ganglia.evaluate(
                 theta_rad=theta_rad,
@@ -1118,6 +1442,10 @@ class SovereignBrain:
         with self._lock:
             self._last_motor = motor_drive
             self._tick += 1
+            self.identity_tracker.record_tick(novelty=pred_error)
+            id_snap = self.identity_tracker.snapshot()
+            sk_snap = self.skill_registry.snapshot()
+            wm_snap = self.working_memory.snapshot()
             return BrainOutput(
                 tick=self._tick,
                 theta_deg=round(theta_deg, 2),
@@ -1142,4 +1470,8 @@ class SovereignBrain:
                 visual_percept=self._visual_percept,
                 bus_packets=self.cdc_ring.total_pushed,
                 dev_requests=list(self._dev_requests),
+                active_strategy=str(wm_snap.get("active_strategy_id", "epistemic_forage")),
+                identity_stage=str(id_snap.get("stage", "BOLCSODE")),
+                active_skills_count=int(sk_snap.get("active_skills", 0)),
+                safety_blocked=self.amygdala_gate.is_blocked(),
             )

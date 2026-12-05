@@ -18,7 +18,7 @@ import os
 from pathlib import Path
 import re
 import threading
-from typing import Deque, Dict, List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_CAUSAL_FILE = Path(__file__).resolve().parent.parent / "data" / "synapses" / "dp42_causal.json"
 
@@ -125,24 +125,43 @@ class CausalPlanner:
             if len(self.edges) == 0 or self.edges[-1] != edge:
                 self.edges.append(edge)
 
-    def query_chain(self, topic: str = "", limit: int = 2) -> List[Tuple[str, str]]:
+    def query_chain(
+        self,
+        topic: str = "",
+        limit: int = 2,
+        avoid_keys: Optional[Sequence[str]] = None,
+    ) -> List[Tuple[str, str]]:
         toks = [w for w in re.findall(r"[a-záéíóöőúüű]{4,}", (topic or "").lower()) if w not in ("téma", "beszélsz")]
+        avoid_low = [a.lower().strip() for a in (avoid_keys or []) if a and len(a.strip()) >= 3]
         with self._lock:
             snapshot = list(self.edges)
         matched: List[Tuple[str, str]] = []
         for cause, effect, tag in reversed(snapshot):
             hay = f"{cause} {effect} {tag}".lower()
+            if avoid_low and any(a in hay for a in avoid_low):
+                continue
             if not toks or any(t in hay for t in toks):
                 matched.append((cause, effect))
                 if len(matched) >= limit:
                     break
         if not matched:
-            for cause, effect, _ in snapshot[-limit:]:
+            for cause, effect, tag in reversed(snapshot):
+                hay = f"{cause} {effect} {tag}".lower()
+                if avoid_low and any(a in hay for a in avoid_low):
+                    continue
                 matched.append((cause, effect))
+                if len(matched) >= limit:
+                    break
         return matched
 
-    def build_plan(self, goal: str, topic: str = "", confidence: float = 0.5) -> str:
-        chains = self.query_chain(topic, limit=2)
+    def build_plan(
+        self,
+        goal: str,
+        topic: str = "",
+        confidence: float = 0.5,
+        avoid_keys: Optional[Sequence[str]] = None,
+    ) -> str:
+        chains = self.query_chain(topic, limit=2, avoid_keys=avoid_keys)
         t_lbl = topic or "AGI és Szuperintelligencia"
         if chains:
             c0, e0 = chains[0]

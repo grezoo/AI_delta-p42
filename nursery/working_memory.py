@@ -21,6 +21,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any, Deque, Dict, Iterator, List, Optional
+import uuid
 
 
 @dataclass
@@ -35,6 +36,27 @@ class TaskFrame:
     pending_query: str = ""
     original_input: str = ""
     is_background_mission: bool = False
+    task_uuid: str = field(default_factory=lambda: str(uuid.uuid4()))
+    active_strategy_id: str = "epistemic_forage"
+    attempt_count: int = 0
+    failure_streak: int = 0
+    last_error_signature: str = ""
+
+    def record_attempt(self, success: bool, error_signature: str = "") -> None:
+        self.attempt_count += 1
+        self.last_active_at = time.perf_counter()
+        if success:
+            self.failure_streak = 0
+            self.last_error_signature = ""
+        else:
+            self.failure_streak += 1
+            if error_signature:
+                self.last_error_signature = error_signature[:160]
+
+    def update_strategy(self, strategy_id: str) -> None:
+        if strategy_id:
+            self.active_strategy_id = strategy_id
+            self.last_active_at = time.perf_counter()
 
 
 class WorkingMemoryStack:
@@ -101,6 +123,8 @@ class WorkingMemoryStack:
                 "foreground_topic": self.foreground.topic,
                 "foreground_goal": self.foreground.goal_type,
                 "foreground_subgoal": self.foreground.subgoal,
+                "active_strategy_id": self.foreground.active_strategy_id,
+                "failure_streak": self.foreground.failure_streak,
                 "suspended_count": len(self.suspended),
                 "suspended_topics": [t.topic for t in self.suspended],
             }
@@ -122,17 +146,17 @@ class GPUArbiter:
             if high_priority:
                 self._high_waiters += 1
             try:
-                while self._holder is not None or (
-                    not high_priority and self._high_waiters > 0
-                ) or (
-                    not high_priority and not is_vlm and self._turns_since_vlm >= 2
+                vlm_yielded = False
+                while (
+                    self._holder is not None
+                    or (not high_priority and self._high_waiters > 0)
+                    or (not high_priority and not is_vlm and self._turns_since_vlm >= 2 and not vlm_yielded)
                 ):
-                    self._cond.wait(timeout=0.5)
-                    if not high_priority and not is_vlm and self._turns_since_vlm >= 2:
-                        # Yield brief turn so VLM cannot starve
-                        break
-                while self._holder is not None:
-                    self._cond.wait(timeout=0.5)
+                    if not high_priority and not is_vlm and self._turns_since_vlm >= 2 and not vlm_yielded:
+                        self._cond.wait(timeout=0.05)
+                        vlm_yielded = True
+                    else:
+                        self._cond.wait(timeout=0.25)
                 self._holder = owner
             finally:
                 if high_priority:

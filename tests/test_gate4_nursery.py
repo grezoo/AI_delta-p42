@@ -146,7 +146,7 @@ def test_adaptive_brightness_and_self_awareness():
     from nursery.causal_planner import CausalPlanner
     from nursery.face_memory import FaceMemory
 
-    cp = CausalPlanner()
+    cp = CausalPlanner(causal_path=None)
     added = cp.observe_text(
         "A rekurzív önfejlesztés lehetővé teszi az AGI gyorsabb tanulását, mert javítja a saját modelljét.",
         topic="AGI",
@@ -164,8 +164,9 @@ def test_adaptive_brightness_and_self_awareness():
         fm.record_emotion("Személy#1 (0.95)", "lelkes/örömteli")
         assert fm.get_person_emotion("Személy#1 (0.95)") == "lelkes/örömteli"
     finally:
-        if fm.faces_path.exists():
-            fm.faces_path.unlink()
+        for p in (fm.faces_path, getattr(fm, "meta_path", None)):
+            if p is not None and p.exists():
+                p.unlink()
     assert "modult" in SovereignBrain._detect_implicit_dev_request("Egy olyan modult kérek a tervezéshez.")
 
     from nursery.self_critique import SelfCritiqueModule

@@ -49,6 +49,7 @@ def run_three_arm_experiment(steps: int = 240, seed: int = 42) -> Dict[str, floa
             semantic_concept=ctx,
             reward_valence=prev_r,
             explore_eps=eps,
+            executed_action=prev_act if t > 0 else None,
         )
         bg_a.update_striatal_rpe(prev_act, out["td_error"])
         dec = bg_a.evaluate(tr, action_probs=out["action_probs"])

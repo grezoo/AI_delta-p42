@@ -64,7 +64,12 @@ class CognitivePacket:
         ts = time.time_ns()
         ev_id = str(uuid.uuid4())
         trimmed = summary[:240]
-        raw = f"{ts}|{ev_id}|{source_module}|{target_module}|{trimmed}".encode("utf-8")
+        vec_bytes = (
+            np.asarray(payload_vec, dtype=np.float32).tobytes()
+            if payload_vec is not None
+            else b""
+        )
+        raw = f"{ts}|{ev_id}|{source_module}|{target_module}|{trimmed}".encode("utf-8") + b"|" + vec_bytes
         return cls(
             timestamp_ns=ts,
             event_uuid=ev_id,
@@ -82,7 +87,12 @@ class CognitivePacket:
         return max(0.0, (ref - self.timestamp_ns) / 1e6)
 
     def verify_crc(self) -> bool:
-        raw = f"{self.timestamp_ns}|{self.event_uuid}|{self.source_module}|{self.target_module}|{self.summary}".encode("utf-8")
+        vec_bytes = (
+            np.asarray(self.payload_vec, dtype=np.float32).tobytes()
+            if self.payload_vec is not None
+            else b""
+        )
+        raw = f"{self.timestamp_ns}|{self.event_uuid}|{self.source_module}|{self.target_module}|{self.summary}".encode("utf-8") + b"|" + vec_bytes
         return crc64_ecma182(raw) == self.crc64
 
 

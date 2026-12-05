@@ -77,7 +77,8 @@ class ThalamusAGC:
         else:
             diff = x[:n] - c[:n]
             trn_mask = self._compute_trn_mask(n, V, theta, attention_mask)
-            delta = float(np.sqrt(np.mean(diff * diff)))
+            masked_diff = diff * trn_mask
+            delta = float(np.sqrt(np.mean(masked_diff * masked_diff)))
             per_ch = trn_mask / (1.0 + self.k_agc * np.abs(diff))
             g_chan = np.ones(max(64, n), dtype=np.float32)
             g_chan[:n] = per_ch.astype(np.float32)

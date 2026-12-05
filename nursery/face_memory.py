@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import os
 import threading
 from typing import Dict, List
 
@@ -14,10 +16,11 @@ DEFAULT_FACES_FILE = Path(__file__).resolve().parent.parent / "data" / "synapses
 
 
 class FaceMemory:
-    """Computes normalized 64D face-crop descriptors and matches/registers person IDs."""
+    """Computes normalized 64D face-crop descriptors using pure tensors (weights_only=True) + JSON."""
 
     def __init__(self, faces_path: Path = DEFAULT_FACES_FILE, sim_threshold: float = 0.88) -> None:
         self.faces_path = Path(faces_path)
+        self.meta_path = self.faces_path.with_suffix(".json")
         self.sim_threshold = float(sim_threshold)
         self._lock = threading.RLock()
         self.labels: List[str] = []
@@ -26,26 +29,48 @@ class FaceMemory:
         self._load()
 
     def _load(self) -> None:
-        if not self.faces_path.exists():
-            return
         try:
-            data = torch.load(str(self.faces_path), map_location="cpu", weights_only=False)
-            self.labels = list(data.get("labels", []))
-            self.embeddings = [np.asarray(v, dtype=np.float32) for v in data.get("embeddings", [])]
-            self.person_emotions = dict(data.get("person_emotions", {}))
+            if self.meta_path.exists():
+                meta = json.loads(self.meta_path.read_text(encoding="utf-8"))
+                self.labels = list(meta.get("labels", []))
+                self.person_emotions = dict(meta.get("person_emotions", {}))
+            if self.faces_path.exists():
+                data = torch.load(str(self.faces_path), map_location="cpu", weights_only=True)
+                if isinstance(data, torch.Tensor):
+                    arr = data.detach().cpu().numpy().astype(np.float32)
+                    self.embeddings = [arr[i].copy() for i in range(arr.shape[0])]
+                elif isinstance(data, dict) and isinstance(data.get("embeddings_tensor"), torch.Tensor):
+                    arr = data["embeddings_tensor"].detach().cpu().numpy().astype(np.float32)
+                    self.embeddings = [arr[i].copy() for i in range(arr.shape[0])]
         except Exception:
             pass
+        # Keep label/embedding cardinality aligned
+        n = min(len(self.labels), len(self.embeddings))
+        if self.embeddings:
+            self.labels = self.labels[:n]
+            self.embeddings = self.embeddings[:n]
 
     def save(self) -> None:
         try:
             self.faces_path.parent.mkdir(parents=True, exist_ok=True)
             with self._lock:
-                payload = {
-                    "labels": list(self.labels),
-                    "embeddings": [e.copy() for e in self.embeddings],
-                    "person_emotions": dict(self.person_emotions),
-                }
-            torch.save(payload, str(self.faces_path))
+                labels_copy = list(self.labels)
+                emotions_copy = dict(self.person_emotions)
+                if self.embeddings:
+                    emb_tensor = torch.from_numpy(np.stack(self.embeddings).astype(np.float32))
+                else:
+                    emb_tensor = torch.zeros((0, 64), dtype=torch.float32)
+            tid = threading.get_ident()
+            tmp_pt = self.faces_path.with_name(f".{self.faces_path.name}.{tid}.tmp")
+            torch.save(emb_tensor, str(tmp_pt))
+            os.replace(tmp_pt, self.faces_path)
+
+            tmp_json = self.meta_path.with_name(f".{self.meta_path.name}.{tid}.tmp")
+            tmp_json.write_text(
+                json.dumps({"labels": labels_copy, "person_emotions": emotions_copy}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp_json, self.meta_path)
         except Exception:
             pass
 

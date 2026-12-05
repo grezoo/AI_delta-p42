@@ -1,0 +1,181 @@
+"""
+================================================================================
+ΔP-42 AUTONOMOUS PYTHON SKILL SYNTHESIZER (TDD + Self-Repair Loop, Phase 4.3)
+================================================================================
+Enables ΔP-42 to autonomously write reusable Python tools:
+1. Synthesizes `SKILL_META` + `def run(context: dict) -> dict` offline using local GGUF
+   or clean deterministic algorithmic templates when local LLM is absent.
+2. Validates strictly via `SkillSandbox` (AST + DLP + isolated `python -I` subprocess).
+3. Runs an up-to-3-iteration self-repair feedback loop on failing tests/syntax.
+4. Registers passing skills into `SkillRegistry` (SHA-256 locked) or quarantines failures.
+================================================================================
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from nursery.safety_guard import FinancialDLPFilter, SafetyGuard
+from nursery.skill_registry import SkillRegistry
+from nursery.skill_sandbox import SandboxReport, SkillSandbox, SkillTestCase
+
+
+class SkillSynthesizer:
+    """Test-driven autonomous Python skill writer & self-repair engine."""
+
+    def __init__(
+        self,
+        registry: SkillRegistry,
+        sandbox: Optional[SkillSandbox] = None,
+        safety_guard: Optional[SafetyGuard] = None,
+        cortex_generate_fn: Optional[Callable[[str], str]] = None,
+        dev_advisor_bridge: Optional[Any] = None,
+        max_repairs: int = 3,
+    ) -> None:
+        self.registry = registry
+        self.guard = safety_guard or SafetyGuard()
+        self.sandbox = sandbox or SkillSandbox(safety_guard=self.guard)
+        self.cortex_generate_fn = cortex_generate_fn
+        self.dev_advisor = dev_advisor_bridge
+        self.max_repairs = int(max(1, max_repairs))
+
+    @staticmethod
+    def _extract_python_block(raw: str) -> str:
+        m = re.search(r"```(?:python)?\s*(.*?)```", raw or "", re.DOTALL | re.IGNORECASE)
+        return m.group(1).strip() if m else (raw or "").strip()
+
+    @staticmethod
+    def _sanitize_skill_id(goal: str) -> str:
+        raw = re.sub(r"[^a-z0-9]+", "_", (goal or "custom_skill").lower()).strip("_")
+        if not raw or not raw[0].isalpha():
+            raw = "skill_" + (raw or "tool")
+        raw = raw[:36].strip("_") or "skill_tool"
+        if len(raw) < 3:
+            raw = raw + "_fn"
+        return raw
+
+    def _deterministic_template(self, goal: str, skill_id: str) -> str:
+        safe_goal = re.sub(r"[\"'\\\r\n]", " ", goal or "elemzes")[:100]
+        return f'''import math
+import statistics
+
+SKILL_META = {{
+    "name": "{skill_id}",
+    "description": "Onallo szerszam: {safe_goal}",
+    "triggers": ["{skill_id.replace('_', ' ')}", "{safe_goal.lower()[:32]}"],
+}}
+
+def run(context: dict) -> dict:
+    nums = [float(x) for x in context.get("values", []) if isinstance(x, (int, float))]
+    text = str(context.get("query", context.get("text", "")) or "")
+    words = [w for w in text.split() if w]
+    summary = {{
+        "ok": True,
+        "goal": "{safe_goal}",
+        "word_count": len(words),
+        "char_count": len(text),
+    }}
+    if nums:
+        mean_v = statistics.mean(nums)
+        std_v = statistics.pstdev(nums) if len(nums) > 1 else 0.0
+        summary.update({{
+            "count": len(nums),
+            "mean": round(mean_v, 6),
+            "std": round(std_v, 6),
+            "min": min(nums),
+            "max": max(nums),
+            "energy": round(math.sqrt(sum(v * v for v in nums)), 6),
+        }})
+    return summary
+'''
+
+    def _generate_candidate(self, goal: str, skill_id: str, error_feedback: str = "") -> str:
+        if self.cortex_generate_fn is not None:
+            prompt = (
+                "FELADAT: Írj egy tiszta, önálló Python készség-modult.\n"
+                "SZABÁLYOK:\n"
+                "- Csak stdlib (math, statistics, re, json, collections, itertools, numpy) használható.\n"
+                "- TILOS: os, sys, subprocess, socket, urllib, eval, exec, open.\n"
+                "- Kötelező: SKILL_META dict (name, description, triggers) és `def run(context: dict) -> dict` függvény.\n"
+                f"Cél: {goal}\nSkill ID: {skill_id}\n"
+            )
+            if error_feedback:
+                prompt += f"Előző sandbox hiba (JAVÍTSD!): {error_feedback}\n"
+            try:
+                raw = self.cortex_generate_fn(prompt)
+                code = self._extract_python_block(raw)
+                if "def run" in code:
+                    return code
+            except Exception:
+                pass
+
+        if error_feedback and self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
+            try:
+                resp = self.dev_advisor.ask_for_learning(
+                    topic=f"Python skill javítás: {goal}",
+                    error_context=error_feedback,
+                    purpose="skill_review",
+                )
+                if resp and getattr(resp, "code_suggestion", ""):
+                    code = self._extract_python_block(resp.code_suggestion)
+                    if "def run" in code:
+                        return code
+            except Exception:
+                pass
+
+        return self._deterministic_template(goal, skill_id)
+
+    def synthesize_and_verify(
+        self,
+        goal: str,
+        skill_id: Optional[str] = None,
+        test_cases: Optional[List[SkillTestCase]] = None,
+        candidate_code: Optional[str] = None,
+    ) -> Tuple[bool, str, SandboxReport]:
+        """Synthesizes, tests in sandbox (with up to max_repairs self-repairs), and registers."""
+        dlp = FinancialDLPFilter.scan(goal)
+        if dlp:
+            rep = SandboxReport(passed=False, violations=[dlp], error_signature="dlp_blocked_goal")
+            return False, dlp, rep
+
+        sid = self._sanitize_skill_id(skill_id or goal)
+        if not self.guard.validate_skill_name(sid):
+            sid = f"skill_{sid[:28]}"
+
+        tcs = test_cases or [
+            SkillTestCase(
+                name="numeric_text_smoke",
+                input_context={"query": goal[:60], "values": [1.0, 2.0, 3.0]},
+                expected_keys=["ok"],
+                expected_ok=True,
+            )
+        ]
+
+        last_err = ""
+        last_report = SandboxReport(passed=False, error_signature="not_run")
+        code = candidate_code or ""
+        explicit_candidate = candidate_code is not None
+
+        for attempt in range(self.max_repairs):
+            if attempt > 0 or not code:
+                if explicit_candidate and self.cortex_generate_fn is None:
+                    break
+                code = self._generate_candidate(goal, sid, error_feedback=last_err)
+            rep = self.sandbox.verify_and_run(code, test_cases=tcs, include_robustness_probe=True)
+            last_report = rep
+            if rep.passed:
+                ok_reg, reg_msg = self.registry.register_skill(
+                    skill_id=sid,
+                    code=code,
+                    report=rep,
+                    origin="autonomous_local",
+                )
+                return ok_reg, reg_msg, rep
+            last_err = rep.error_signature or "; ".join(rep.violations)
+            if "safety_violation" in last_err.lower() or "dlp" in last_err.lower():
+                break
+
+        if code:
+            self.registry.quarantine_skill(sid, code, reason=last_err or "max_repairs_exhausted")
+        return False, f"Készség karanténba helyezve ({last_err})", last_report

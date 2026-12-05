@@ -9,9 +9,44 @@ import re
 import threading
 import time
 from typing import Deque, Dict, List, Optional, Tuple
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+
+from nursery.safety_guard import FinancialDLPFilter, SafetyGuard
+
+
+_MAX_HTTP_BYTES = 262_144  # 256 KiB OOM cap
+_INJECTION_LINE_RE = re.compile(
+    r"(?:FEJLESZT[ÉE]S|KERES[ÉE]S|ESZK[ÖO]Z|SYSTEM|OVERRIDE)\s*:",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_external_text(text: str, max_len: int = 600) -> str:
+    """Strips injected command prefixes, control bytes, and financial leaks from web data."""
+    if not text:
+        return ""
+    clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", text)
+    clean = _INJECTION_LINE_RE.sub("", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()[:max_len]
+    if FinancialDLPFilter.scan(clean):
+        return ""
+    return clean
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Prevents SSRF via open HTTP redirects to localhost/private/banking hosts."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        ok, reason = SafetyGuard.validate_url(newurl, autonomous=False)
+        if not ok:
+            raise urllib.error.URLError(f"Blocked redirect: {reason}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
 
 
 class EpistemicWebForager:
@@ -36,28 +71,42 @@ class EpistemicWebForager:
             "Recursive self-improvement",
         )
 
-    def _get_json(self, url: str) -> Dict:
-        req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Educational Research)"})
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+    def _safe_fetch_bytes(
+        self,
+        url: str,
+        timeout: Optional[float] = None,
+        headers: Optional[Dict[str, str]] = None,
+        autonomous: bool = True,
+    ) -> bytes:
+        ok, reason = SafetyGuard.validate_url(url, autonomous=autonomous)
+        if not ok:
+            raise ValueError(f"Blocked URL ({reason})")
+        hdrs = headers or {"User-Agent": "DeltaP42/2.0 (Educational Research)"}
+        req = urllib.request.Request(url, headers=hdrs)
+        with _SAFE_OPENER.open(req, timeout=timeout or self.timeout_s) as resp:
+            return resp.read(_MAX_HTTP_BYTES)
+
+    def _get_json(self, url: str, autonomous: bool = True) -> Dict:
+        raw = self._safe_fetch_bytes(url, autonomous=autonomous)
+        return json.loads(raw.decode("utf-8"))
 
     def _fetch_hu_summary(self, title: str) -> str:
         try:
             url = f"https://hu.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title.replace(' ', '_'))}"
-            data = self._get_json(url)
-            return (data.get("extract") or "").strip()[:360]
+            data = self._get_json(url, autonomous=True)
+            return _sanitize_external_text((data.get("extract") or "").strip(), max_len=360)
         except Exception:
             return ""
 
     def _query_wiki(self, lang: str, q_enc: str) -> List[Dict[str, str]]:
         try:
             url = f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={q_enc}&srlimit=3&format=json"
-            data = self._get_json(url)
+            data = self._get_json(url, autonomous=True)
             hits = data.get("query", {}).get("search", [])
             out: List[Dict[str, str]] = []
             for idx, h in enumerate(hits):
-                title = h.get("title", "")
-                snip = re.sub(r"<[^>]+>", "", h.get("snippet", ""))
+                title = _sanitize_external_text(h.get("title", ""), max_len=120)
+                snip = _sanitize_external_text(re.sub(r"<[^>]+>", "", h.get("snippet", "")), max_len=360)
                 if lang == "hu" and idx == 0 and title:
                     full_hu = self._fetch_hu_summary(title)
                     if full_hu:
@@ -71,29 +120,31 @@ class EpistemicWebForager:
     def _query_ddg(self, q_enc: str) -> List[Dict[str, str]]:
         try:
             url = f"https://api.duckduckgo.com/?q={q_enc}&format=json&no_html=1&skip_disambig=1"
-            data = self._get_json(url)
-            abstract = (data.get("AbstractText") or "").strip()
-            heading = (data.get("Heading") or "").strip()
+            data = self._get_json(url, autonomous=True)
+            abstract = _sanitize_external_text((data.get("AbstractText") or "").strip(), max_len=260)
+            heading = _sanitize_external_text((data.get("Heading") or "").strip(), max_len=100)
             if abstract:
-                return [{"title": heading or "DuckDuckGo", "snippet": abstract[:260], "source": "DuckDuckGo"}]
+                return [{"title": heading or "DuckDuckGo", "snippet": abstract, "source": "DuckDuckGo"}]
         except Exception:
             pass
         return []
 
     def _query_arxiv(self, q_enc: str) -> List[Dict[str, str]]:
         try:
-            url = f"http://export.arxiv.org/api/query?search_query=all:{q_enc}&max_results=2"
-            req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Scientific Research)"})
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                xml_txt = resp.read().decode("utf-8", errors="ignore")
+            url = f"https://export.arxiv.org/api/query?search_query=all:{q_enc}&max_results=2"
+            xml_txt = self._safe_fetch_bytes(
+                url,
+                headers={"User-Agent": "DeltaP42/2.0 (Scientific Research)"},
+                autonomous=True,
+            ).decode("utf-8", errors="ignore")
             root = ET.fromstring(xml_txt)
             ns = {"atom": "http://www.w3.org/2005/Atom"}
             out: List[Dict[str, str]] = []
             for entry in root.findall("atom:entry", ns)[:2]:
-                title = (entry.findtext("atom:title", "", ns) or "").strip().replace("\n", " ")
-                summary = (entry.findtext("atom:summary", "", ns) or "").strip().replace("\n", " ")
+                title = _sanitize_external_text((entry.findtext("atom:title", "", ns) or "").replace("\n", " "), max_len=100)
+                summary = _sanitize_external_text((entry.findtext("atom:summary", "", ns) or "").replace("\n", " "), max_len=260)
                 if title and summary:
-                    out.append({"title": title[:100], "snippet": summary[:260], "source": "arXiv-Science"})
+                    out.append({"title": title, "snippet": summary, "source": "arXiv-Science"})
             return out
         except Exception:
             return []
@@ -102,16 +153,19 @@ class EpistemicWebForager:
         """Reads public YouTube search results (titles + channels) without API keys."""
         try:
             url = f"https://www.youtube.com/results?search_query={q_enc}"
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "hu-HU,hu;q=0.9,en;q=0.8"})
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
+            html = self._safe_fetch_bytes(
+                url,
+                headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "hu-HU,hu;q=0.9,en;q=0.8"},
+                autonomous=True,
+            ).decode("utf-8", errors="ignore")
             titles = re.findall(r'"title":\{"runs":\[\{"text":"([^"]{6,110})"\}', html)
             out: List[Dict[str, str]] = []
             seen = set()
             for t in titles:
-                if t not in seen and not t.startswith("YouTube"):
-                    seen.add(t)
-                    out.append({"title": t, "snippet": f"YouTube videó: {t}", "source": "YouTube"})
+                t_clean = _sanitize_external_text(t, max_len=110)
+                if t_clean and t_clean not in seen and not t_clean.startswith("YouTube"):
+                    seen.add(t_clean)
+                    out.append({"title": t_clean, "snippet": f"YouTube videó: {t_clean}", "source": "YouTube"})
                 if len(out) >= 2:
                     break
             return out
@@ -119,65 +173,59 @@ class EpistemicWebForager:
             return []
 
     def read_url(self, url: str) -> List[Dict[str, str]]:
-        """Reads any pasted URL (YouTube, X/Twitter, news, blog, arXiv) via oEmbed / r.jina.ai / HTML."""
+        """Reads a validated external URL via oEmbed / bounded HTTP HTML with SSRF & DLP protection."""
         clean_u = url.strip().rstrip(".,);]")
-        if not clean_u.startswith(("http://", "https://")):
+        ok, _reason = SafetyGuard.validate_url(clean_u, autonomous=False)
+        if not ok:
             return []
         low = clean_u.lower()
         m_wiki = re.search(r"https?://([a-z]{2})\.wikipedia\.org/wiki/([^?#\s]+)", clean_u)
         if m_wiki:
             try:
                 w_lang, w_title = m_wiki.group(1), m_wiki.group(2)
-                w_data = self._get_json(f"https://{w_lang}.wikipedia.org/api/rest_v1/page/summary/{w_title}")
-                ext = (w_data.get("extract") or "").strip()
+                w_data = self._get_json(f"https://{w_lang}.wikipedia.org/api/rest_v1/page/summary/{w_title}", autonomous=False)
+                ext = _sanitize_external_text((w_data.get("extract") or "").strip(), max_len=650)
                 if ext:
-                    return [{"title": w_data.get("title", w_title), "snippet": ext[:650], "source": f"Wikipedia-{w_lang.upper()}-URL"}]
+                    return [{"title": _sanitize_external_text(w_data.get("title", w_title), 120), "snippet": ext, "source": f"Wikipedia-{w_lang.upper()}-URL"}]
             except Exception:
                 pass
         if "youtube.com/" in low or "youtu.be/" in low:
             try:
-                oe = self._get_json(f"https://www.youtube.com/oembed?url={urllib.parse.quote(clean_u)}&format=json")
-                title = oe.get("title", "")
-                author = oe.get("author_name", "")
+                oe = self._get_json(f"https://www.youtube.com/oembed?url={urllib.parse.quote(clean_u)}&format=json", autonomous=False)
+                title = _sanitize_external_text(oe.get("title", ""), max_len=140)
+                author = _sanitize_external_text(oe.get("author_name", ""), max_len=60)
                 if title:
                     return [{"title": title, "snippet": f"YouTube videó ({author}): {title}", "source": "YouTube-URL"}]
             except Exception:
                 pass
         try:
-            jina_url = f"https://r.jina.ai/{clean_u}"
-            req = urllib.request.Request(jina_url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=self.timeout_s + 3.0) as resp:
-                txt = resp.read().decode("utf-8", errors="ignore")
-            clean = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", txt)
-            clean = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", clean)
-            clean = re.sub(r"\s+", " ", clean).strip()
-            if clean:
-                return [{"title": clean_u[:80], "snippet": clean[:650], "source": "Web-URL"}]
-        except Exception:
-            pass
-        try:
-            req = urllib.request.Request(clean_u, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
+            html = self._safe_fetch_bytes(
+                clean_u,
+                headers={"User-Agent": "Mozilla/5.0"},
+                autonomous=False,
+            ).decode("utf-8", errors="ignore")
             m_t = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
-            title = re.sub(r"\s+", " ", m_t.group(1)).strip() if m_t else clean_u[:80]
+            title = _sanitize_external_text(m_t.group(1) if m_t else clean_u[:80], max_len=100)
             paras = [re.sub(r"<[^>]+>", "", p).strip() for p in re.findall(r"<p[^>]*>(.*?)</p>", html, re.DOTALL)]
-            body = " ".join(p for p in paras if len(p) > 30)[:600]
+            body = _sanitize_external_text(" ".join(p for p in paras if len(p) > 30), max_len=600)
             if title or body:
-                return [{"title": title[:100], "snippet": body or title, "source": "HTML-URL"}]
+                return [{"title": title or clean_u[:80], "snippet": body or title, "source": "HTML-URL"}]
         except Exception:
             pass
         return []
 
     def read_twitter_profile(self, handle: str = "scandallusia") -> List[Dict[str, str]]:
-        """Reads public X/Twitter profile & actual posts via r.jina.ai without paid X API."""
-        h = handle.lstrip("@").strip() or self.mentor_twitter
+        """Reads public X/Twitter profile cleanly with URL/DLP & snippet sanitization."""
+        h = re.sub(r"[^A-Za-z0-9_]", "", (handle or "").lstrip("@").strip()) or self.mentor_twitter
         try:
-            url = f"https://r.jina.ai/https://x.com/{urllib.parse.quote(h)}"
+            target_x = f"https://x.com/{urllib.parse.quote(h)}"
+            ok, _ = SafetyGuard.validate_url(target_x, autonomous=True)
+            if not ok:
+                return []
+            url = f"https://r.jina.ai/{target_x}"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=self.timeout_s + 3.0) as resp:
-                txt = resp.read().decode("utf-8", errors="ignore")
-            # Strip nested [![img](url)](url) markdown links
+            with _SAFE_OPENER.open(req, timeout=self.timeout_s + 3.0) as resp:
+                txt = resp.read(_MAX_HTTP_BYTES).decode("utf-8", errors="ignore")
             clean = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", txt)
             clean = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", clean)
             idx_posts = clean.find("’s posts")
@@ -185,9 +233,9 @@ class EpistemicWebForager:
                 idx_posts = clean.find("'s posts")
             if idx_posts != -1:
                 clean = clean[idx_posts + 8 :]
-            clean = re.sub(r"\s+", " ", clean).strip()
+            clean = _sanitize_external_text(clean, max_len=650)
             if clean:
-                return [{"title": f"X/Twitter @{h}", "snippet": clean[:650], "source": "Twitter/X"}]
+                return [{"title": f"X/Twitter @{h}", "snippet": clean, "source": "Twitter/X"}]
         except Exception:
             pass
         return []

@@ -60,7 +60,10 @@ desktop.ini
 *.swo
 
 # Local runtime tools & packages
-tools/
+tools/*
+!tools/dev_advisor_bridge.py
+!tools/p42_realtime_doctor.py
+.ai_bridge/
 node_modules/
 server/
 
