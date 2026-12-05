@@ -168,6 +168,14 @@ def test_adaptive_brightness_and_self_awareness():
             fm.faces_path.unlink()
     assert "modult" in SovereignBrain._detect_implicit_dev_request("Egy olyan modult kérek a tervezéshez.")
 
+    from nursery.self_critique import SelfCritiqueModule
+
+    sc = SelfCritiqueModule()
+    c1 = sc.evaluate("Az AGI szuperintelligencia arXiv kutatása segít a tervezésben.", epistemic_summary="arXiv AGI kutatás")
+    assert "jól megalapozott" in c1
+    c2 = sc.evaluate("Az AGI szuperintelligencia arXiv kutatása segít a tervezésben.", epistemic_summary="arXiv AGI kutatás")
+    assert "ismétlődés" in c2
+
     from nursery.epistemic_forager import EpistemicWebForager
 
     forager = EpistemicWebForager()

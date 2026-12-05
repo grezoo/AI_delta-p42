@@ -25,6 +25,10 @@ _CAUSAL_SPLITTERS = (
     r"\bvezet(?:\s+el)?\b",
     r"\bokozza\b",
     r"\beredményezi\b",
+    r"\bsegít(?:i|het)?\b",
+    r"\bnöveli\b",
+    r"\bjavítja\b",
+    r"\bszükséges\b",
     r"\bbecause\b",
     r"\bleads to\b",
 )

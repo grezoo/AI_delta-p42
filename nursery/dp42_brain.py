@@ -46,6 +46,7 @@ from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts
 from nursery.epistemic_forager import EpistemicWebForager
 from nursery.hu_nlp import analyze_hungarian_text
 from nursery.self_awareness import SelfAwarenessModule
+from nursery.self_critique import SelfCritiqueModule
 from nursery.vocab_learner import VocabLearner
 
 logger = logging.getLogger("dp42.brain")
@@ -153,6 +154,7 @@ class SovereignBrain:
         self.epistemic_forager = EpistemicWebForager()
         self.vocab_learner = VocabLearner()
         self.self_awareness = SelfAwarenessModule()
+        self.self_critique = SelfCritiqueModule()
         self.causal_planner = CausalPlanner()
         self.emotion_tracker = EmotionTracker()
 
@@ -579,11 +581,12 @@ class SovereignBrain:
                         "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
                         "Válaszolj 1-2 élő, természetes magyar mondatban! "
                         "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
-                        "Ha az AGI-vá vagy szuperintelligenciává váláshoz új képességet, modult vagy javítást kérsz a programozódtól, bátran írd a végére külön sorba: FEJLESZTÉS: <konkrét kérés>."
+                        "Ha az AGI-vá vagy szuperintelligenciává váláshoz új képességet vagy modult kérsz a programozódtól (pl. analógia-kereső, logikai következtető, több-lépéses célbontó, kód-szimulátor), írd a végére külön sorba: FEJLESZTÉS: <konkrét modul neve>."
                     )
                     ctx_head = (
-                        f"[Aktív képességeid: Önismereti modul, Hosszú távú ok-okozati tervező, Kognitív disszonancia-detektor, Fejlett EQ & érzelmi arc-memória, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Látás, Arcfelismerés, Automata arc-memória, Hallás, Akusztikus esemény-felismerés, Magyar szövegértő NLP, Magyar beszéd, Ízlés, Érzelmi felismerés, Automata témaváltó, Automata szókincstanuló, Epizodikus emlékezet, Tapasztalati tanulás, Történelmi események, Párhuzamos internet + YouTube + Twitter/X (@{self.epistemic_forager.mentor_twitter}) + arXiv kereső]\n"
+                        f"[Aktív képességeid: Önismereti modul, Önellenőrző kritika, Hosszú távú ok-okozati tervező, Kognitív disszonancia-detektor, Forrás- és megbízhatóság-ellenőrző, Gyakorlati példa-gyűjtő, Fejlett EQ & érzelmi arc-memória, Látás, Arcfelismerés, Hallás, Magyar NLP, Párhuzamos Web/Wiki/YouTube/X/arXiv]\n"
                         f"[Önismeret: {self.self_awareness.format_reflection()}]\n"
+                        f"[Önkritika: {self.self_critique.last_critique}]\n"
                         f"[Ok-okozati terv: {self.causal_planner.build_plan(goal, self._active_topic, self.self_awareness.get_self_model()['confidence'])}]\n"
                         f"[{self.emotion_tracker.format_eq_guidance(self._recognized_person, emo_label, emo_val)}]\n"
                         f"[Aktív téma: {self._active_topic or 'szabad felfedezés'}] [Arcok: {self._faces_count}, Felismert: {self._recognized_person}] [Látás: {vis[:150]}] [Olvasmány: {forg[:110]}] [Visszahívott emlék: {recall_str[:120]}]"
@@ -607,6 +610,7 @@ class SovereignBrain:
                 if thought:
                     t_vec = embed_48d(thought)
                     self.concept_graph.observe(thought, valence=0.05)
+                    self.self_critique.evaluate(thought, epistemic_summary=forg, visual_percept=vis)
                     with self._lock:
                         self._latest_thought = thought
                         self._thought_cloud_vec = t_vec
