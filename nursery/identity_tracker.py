@@ -156,7 +156,7 @@ class PersonalityTracker:
     ) -> IdentityProfile:
         clean_t = (topic or "").strip(" .!?,:;\t\n")[:48]
         low_t = clean_t.lower()
-        if len(clean_t) < 4 or low_t.startswith(("arra ", "erre ", "hogy ", "milyen ")):
+        if len(clean_t) < 4 or low_t.startswith(("arra ", "erre ", "hogy ", "milyen ", "különösen ", "olyan ")):
             clean_t = ""
         with self._lock:
             p = self.profile

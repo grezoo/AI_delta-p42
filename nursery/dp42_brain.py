@@ -1126,7 +1126,9 @@ class SovereignBrain:
         skip = {
             "kíváncsi", "vagyok", "nagyon", "érdekel", "érdekelne", "szeretnék",
             "hogyan", "valódi", "tudok", "lehet", "arra", "erre", "lehetne",
-            "lenne", "milyen", "miért", "mert", "több", "jobban", "egyre", "fejleszteni",
+            "lenne", "milyen", "miért", "mert", "több", "jobban", "egyre",
+            "fejleszteni", "olyan", "különösen", "mint", "például", "fogalm",
+            "fogalom", "fogalmak", "téma", "témák", "témakör", "dolog", "dolgok",
         }
         for sent in re.split(r"(?<=[.!?])\s+", (thought or "").strip()):
             low = sent.lower()

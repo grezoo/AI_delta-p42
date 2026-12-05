@@ -155,7 +155,13 @@ class AudioMouth:
         threading.Thread(target=self._loop, daemon=True, name="ΔP42-AudioMouth").start()
 
     def speak(self, text: str) -> None:
-        clean = text.split("KERESÉS:")[0].split("FEJLESZTÉS:")[0].strip()
+        clean = (
+            text.split("KERESÉS:")[0]
+            .split("FEJLESZTÉS:")[0]
+            .split("ESZKÖZ:")[0]
+            .split("Keressünk:")[0]
+            .strip()
+        )
         if not clean:
             return
         while self._q.qsize() >= 2:
@@ -182,35 +188,45 @@ class AudioMouth:
                 self.ear.acoustic_event = "csend"
             try:
                 spoke = False
-                try:
-                    import av  # type: ignore
-                    import edge_tts  # type: ignore
-                    import sounddevice as sd  # type: ignore
+                for _attempt in range(2):
+                    try:
+                        import av  # type: ignore
+                        import edge_tts  # type: ignore
+                        import sounddevice as sd  # type: ignore
 
-                    async def _synth() -> bytes:
-                        comm = edge_tts.Communicate(txt, "hu-HU-TamasNeural")
-                        chunks = []
-                        async for msg in comm.stream():
-                            if msg["type"] == "audio":
-                                chunks.append(msg["data"])
-                        return b"".join(chunks)
+                        async def _synth() -> bytes:
+                            comm = edge_tts.Communicate(txt, "hu-HU-TamasNeural")
+                            chunks = []
+                            async for msg in comm.stream():
+                                if msg["type"] == "audio":
+                                    chunks.append(msg["data"])
+                            return b"".join(chunks)
 
-                    mp3 = asyncio.run(asyncio.wait_for(_synth(), timeout=6.0))
-                    if mp3:
-                        container = av.open(io.BytesIO(mp3), format="mp3")
-                        frames = [f.to_ndarray().T for f in container.decode(audio=0)]
-                        sr = container.streams.audio[0].rate
-                        pcm = np.concatenate(frames, axis=0).astype(np.float32)
-                        sd.play(pcm, samplerate=sr, blocking=True)
-                        spoke = True
-                except Exception:
-                    pass
+                        mp3 = asyncio.run(asyncio.wait_for(_synth(), timeout=14.0))
+                        if mp3:
+                            container = av.open(io.BytesIO(mp3), format="mp3")
+                            frames = [f.to_ndarray().T for f in container.decode(audio=0)]
+                            sr = container.streams.audio[0].rate
+                            pcm = np.concatenate(frames, axis=0).astype(np.float32)
+                            sd.play(pcm, samplerate=sr, blocking=True)
+                            spoke = True
+                            break
+                    except Exception:
+                        time.sleep(0.25)
                 if not spoke:
                     try:
                         import pyttsx3  # type: ignore
                         eng = pyttsx3.init()
-                        eng.say(txt)
-                        eng.runAndWait()
+                        hu_voice_id = None
+                        for v in eng.getProperty("voices") or []:
+                            vid = f"{getattr(v, 'id', '')} {getattr(v, 'name', '')} {getattr(v, 'languages', '')}".lower()
+                            if "hu" in vid and ("hu-hu" in vid or "hu_hu" in vid or "hungar" in vid or "szabolcs" in vid):
+                                hu_voice_id = v.id
+                                break
+                        if hu_voice_id:
+                            eng.setProperty("voice", hu_voice_id)
+                            eng.say(txt)
+                            eng.runAndWait()
                     except Exception:
                         pass
             finally:
