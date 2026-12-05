@@ -332,9 +332,10 @@ class SovereignBrain:
         self._skill_thread: Optional[threading.Thread] = None
         self._face_rename_fn = face_rename_fn
         self._last_name_ask_ts: float = 0.0
-        self._last_auto_skill_ts: float = 0.0
+        self._last_auto_skill_ts: float = time.perf_counter()
         self._last_evolution_blocker: str = "none"
         self._last_skill_attempt: str = ""
+        self._llm_mutex = threading.RLock()
 
         if self.enable_cortex:
             self._start_parallel_cortices()
@@ -435,10 +436,12 @@ class SovereignBrain:
             pass
 
     def _llm_lock_ctx(self, high_priority: bool = False):
-        return self.gpu_arbiter.slot("LLM", high_priority=high_priority) if self._llm_uses_gpu else nullcontext()
+        if self._llm_uses_gpu:
+            return self.gpu_arbiter.slot("LLM", high_priority=high_priority)
+        return self._llm_mutex
 
     def _generate_code_with_cortex(self, prompt: str) -> str:
-        """Offline local LLM helper used by SkillSynthesizer under GPUArbiter lock when on GPU."""
+        """Offline local LLM helper used by SkillSynthesizer under thread-safe LLM mutex (GPUArbiter when on GPU)."""
         if self._llm is None:
             return ""
         try:
@@ -448,7 +451,7 @@ class SovereignBrain:
                         {"role": "system", "content": "Írj tiszta, biztonságos Python függvényt (`SKILL_META` + `def run(context: dict) -> dict`) kizárólag stdlib modulokkal."},
                         {"role": "user", "content": prompt[:1200]},
                     ],
-                    max_tokens=720,
+                    max_tokens=340 if not self._llm_uses_gpu else 720,
                     temperature=0.2,
                 )
             return resp["choices"][0]["message"]["content"].strip()
