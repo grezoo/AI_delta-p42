@@ -231,6 +231,7 @@ class AudioMouth:
                         pass
             finally:
                 if self.ear is not None:
+                    time.sleep(0.35)
                     self.ear.muted = False
 
     def stop(self) -> None:

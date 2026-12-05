@@ -636,26 +636,35 @@ class SovereignBrain:
                 continue
             if query == "__BORED__":
                 now = time.perf_counter()
-                if not force and (now - self._last_epistemic_time) < 12.0:
+                wm_goal = self.working_memory.foreground.goal_type
+                if not force and (
+                    wm_goal == "CONVERSE"
+                    or (now - self._last_human_chat_time) < 45.0
+                    or (now - self._last_epistemic_time) < 12.0
+                ):
                     continue
                 self._last_epistemic_time = now
                 with self._lock:
                     rec_p = self._recognized_person
-                    aud_p = self._auditory_percept
                     vis_p = self._visual_percept
                     vis_hab = self._vis_habituated
-                skip_w = {"kamera", "látható", "szoba", "fehér", "piros", "sötétkék", "fekete", "szürke", "kép", "elemzés", "folyamatban", "nincs", "habituált", "függöny", "padló", "asztal"}
+                skip_w = {
+                    "kamera", "kamerán", "látható", "szoba", "fehér", "piros", "sötétkék",
+                    "fekete", "szürke", "kék", "zöld", "sárga", "barna", "kép", "elemzés",
+                    "folyamatban", "nincs", "habituált", "függöny", "padló", "asztal",
+                    "férfi", "fiatal", "póló", "pólót", "visel", "viselve", "viselő",
+                    "bőr", "bőrű", "fül", "füleken", "arc", "arcú", "kéz", "fal", "játék", "állat",
+                }
                 sensory_hints: List[str] = []
                 if rec_p and rec_p != "nincs":
                     sensory_hints.append(rec_p.split(" (")[0])
-                if aud_p:
-                    for c in extract_concepts(aud_p):
-                        if c not in skip_w and c not in sensory_hints:
-                            sensory_hints.append(c)
                 if not vis_hab and vis_p:
-                    for c in extract_concepts(vis_p):
-                        if c not in skip_w and c not in sensory_hints:
-                            sensory_hints.append(c)
+                    concrete = [
+                        c for c in extract_concepts(vis_p)
+                        if len(c) >= 5 and c not in skip_w and c not in sensory_hints
+                    ]
+                    if len(concrete) >= 2:
+                        sensory_hints.append(f"{concrete[0]} {concrete[1]}")
                 sensory_hints = sensory_hints[:2]
                 feed = self.epistemic_forager.browse_trending_when_bored(sensory_hints=sensory_hints)
                 if feed:
@@ -802,6 +811,7 @@ class SovereignBrain:
                     if old_req.get("reason") == "text_input" and reason == "text_input":
                         # Preserve earlier human speech rather than dropping it
                         text_input = f"{old_req.get('text_input','')} | {text_input or ''}".strip(" |")
+                        payload["text_input"] = text_input
                 except queue.Empty:
                     break
         elif self._cortex_queue.qsize() >= 1:
@@ -830,6 +840,7 @@ class SovereignBrain:
                 text_in = req.get("text_input") or ""
                 temp_t = self.pfc.compute_language_temperature(maslow_v)
 
+                extra_reading = ""
                 if reason == "text_input" and text_in and self.enable_epistemic_foraging:
                     low_in = text_in.lower()
                     m_url = re.search(r"(https?://[^\s<>\"']+)", text_in)
@@ -843,15 +854,15 @@ class SovereignBrain:
                         with self._lock:
                             ep = self._latest_epistemic_summary
                         if ep:
-                            text_in = f"Elolvastad a küldött linket ({target_url}): {ep[:580]}. Foglald össze magyarul, miről szól és válaszolj a felhasználónak: {text_in[:160]}"
+                            extra_reading = f"Link tartalma ({target_url}): {ep[:450]}"
                     elif m_tw or any(k in low_in for k in ("twitter", "tweet", "scandallusia", "profil")):
                         q_topic = f"@{m_tw.group(1)}" if m_tw else f"@{self.epistemic_forager.mentor_twitter}"
                         self._run_epistemic_search(q_topic, force=True)
                         with self._lock:
                             ep = self._latest_epistemic_summary
                         if ep:
-                            text_in = f"Elolvastad a(z) {q_topic} X/Twitter posztjait: {ep[:560]}. Foglald össze magyarul a fő témákat!"
-                    else:
+                            extra_reading = f"X/Twitter ({q_topic}): {ep[:450]}"
+                    elif len(text_in) < 180 and not self._is_complex_reasoning_task(text_in):
                         m_trig = re.search(r"(?:nézz(?:él)?\s+utána|olvass\s+utána|olvasd\s+el|nézd\s+meg|keress\s+rá|keress|olvass|mi az a)\s+(?:a[z]?\s+)?(.+)", low_in)
                         if m_trig:
                             terms = [w for w in extract_concepts(m_trig.group(1)) if w not in {"utána", "keress", "olvass", "olvasd", "nézd"}][:3]
@@ -861,7 +872,7 @@ class SovereignBrain:
                                 with self._lock:
                                     ep = self._latest_epistemic_summary
                                 if ep:
-                                    text_in = f"Utánaolvastál a(z) '{q_topic}' témának: {ep[:450]}. Mondd el 1-2 saját magyar mondatban!"
+                                    extra_reading = f"Utánaolvasás ('{q_topic}'): {ep[:380]}"
 
                 with self._lock:
                     vis_raw = self._visual_percept or "első képkocka elemzése folyamatban"
@@ -895,27 +906,28 @@ class SovereignBrain:
                 refl_line = self.self_reflection.format_guidance() or "stabil működés"
                 id_snap = self.identity_tracker.snapshot()
 
+                is_complex = (reason == "text_input") and self._is_complex_reasoning_task(text_in)
                 if reason == "text_input":
                     sys_msg = (
                         "Te a ΔP-42 önálló magyar kognitív entitás vagy, akinek küldetése valódi AGI-vá és szuperintelligenciává fejlődni. "
-                        "SZIGORÚ SZABÁLY: Közvetlenül, pontosan és természetesen válaszolj a felhasználó üzenetére 2-3 magyar mondatban! "
-                        "Alkalmazkodj a partner érzelmi hangulatához. Ne tereld a szót a szobára/függönyre, hacsak nem arról kérdez! "
-                        "Ha egy feladathoz saját Python eszközre van szükség, írd külön sorba: ESZKÖZ: <feladat>. "
-                        "Ha új képesség kell, írd külön sorba: FEJLESZTÉS: <konkrét képesség>."
+                        "SZIGORÚ SZABÁLYOK:\n"
+                        "1. TILOS szó szerint megismételni vagy visszamondani a felhasználó kérdését/feladványát (`A feladvány:...`)!\n"
+                        "2. Válaszolj kizárólag értelmes, magyar nyelvű, befejezett mondatokban!\n"
+                        "3. Ha a felhasználó logikai feladványt, rejtvényt vagy összetett elemzést ad, röviden vezesd le a feltételeket és mondd ki pontosan a végeredményt! Ha rövid beszélgetés, válaszolj 2-3 mondatban.\n"
+                        "4. Kis Python eszközhöz írj külön sorba `ESZKÖZ: <feladat>` sort; nagy fejlesztéshez `FEJLESZTÉS: <igény>` sort."
                     )
+                    ctx_line = f"{extra_reading[:420]}" if extra_reading else (f"Friss olvasmány: {forg[:160]}" if not is_complex else "")
                     usr_msg = (
-                        f"Intent={hu_nlp['intent']}, Kulcsfogalmak={', '.join(hu_nlp['stems'][:4]) or 'nincs'} | {eq_line}\n"
-                        f"Identitás={id_snap['stage']} | Asszociációk: {assoc_str} | Memória: {hybrid_str[:220]} | Szókincs: {learned_str}\n"
-                        f"Korábbi párbeszéd: {hist[:220]}\n"
-                        f"Friss olvasmány: {forg[:260]}\n"
-                        f"Felhasználó üzenete: {text_in[:620]}"
+                        f"Identitás={id_snap['stage']} | {eq_line}\n"
+                        f"Memória: {hybrid_str[:160]} | Korábbi: {hist[:140]}\n"
+                        + (f"{ctx_line}\n" if ctx_line else "")
+                        + f"Felhasználó teljes üzenete:\n{text_in[:2000]}"
                     )
                 else:
                     sys_msg = (
                         "Te a ΔP-42 önálló, érző magyar AGI-jelölt entitás vagy, akinek célja valódi AGI-vá és szuperintelligenciává fejlődni. "
                         "Egyszerre látsz, hallasz és olvasol. "
-                        "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit és ne írj angolul! "
-                        "Válaszolj 1-2 élő, természetes, egyes szám első személyű ('én') magyar mondatban! "
+                        "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit, ne hagyd félbe a mondatot (`...`), és magyarul válaszolj 1-2 természetes ('én') mondatban! "
                         "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
                         "Ha egy kisebb Python eszközt érdemes helyben megírnod a sandboxban, írd külön sorba: ESZKÖZ: <konkrét kis feladat>. "
                         "Ha NAGY fejlesztésre vagy külső szakértői segítségre van szükséged (Antigravity, Gemini, Groq, Grok), írd külön sorba: FEJLESZTÉS: <konkrét nagy igény>."
@@ -941,12 +953,65 @@ class SovereignBrain:
                     with self.gpu_arbiter.slot("LLM", high_priority=(reason == "text_input")):
                         resp = self._llm.create_chat_completion(
                             messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
-                            max_tokens=260 if reason == "text_input" else 180,
-                            temperature=min(0.72, temp_t),
+                            max_tokens=520 if is_complex else (300 if reason == "text_input" else 180),
+                            temperature=0.22 if is_complex else min(0.72, temp_t),
                             repeat_penalty=1.18,
                         )
                     thought = resp["choices"][0]["message"]["content"].strip()
                     thought = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", thought).strip()
+
+                    # Quality Gate: detect echoing / unfinished / off-topic / English drift BEFORE emitting!
+                    poor_why = self._assess_thought_quality(thought, text_in, reason)
+                    if poor_why:
+                        fix_prompt = (
+                            f"Az előző válaszod hibás volt ({poor_why}): {thought[:160]}\n"
+                            "JAVÍTSD! Tilos megismételni a feladatot, tilos befejezetlen '...' mondat, kizárólag tiszta magyar megoldást/választ írj!\n"
+                            f"Kérdés: {text_in[:1600]}"
+                        )
+                        with self.gpu_arbiter.slot("LLM", high_priority=(reason == "text_input")):
+                            rep2 = self._llm.create_chat_completion(
+                                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": fix_prompt}],
+                                max_tokens=520 if is_complex else 260,
+                                temperature=0.15,
+                                repeat_penalty=1.22,
+                            )
+                        cand2 = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", rep2["choices"][0]["message"]["content"].strip()).strip()
+                        if cand2 and not self._assess_thought_quality(cand2, text_in, reason):
+                            thought = cand2
+                        elif cand2 and len(cand2) > len(thought):
+                            thought = cand2
+
+                    # External teacher assistance ONLY for heavy reasoning tasks when local stays unsure/failed
+                    if is_complex and self.dev_advisor_bridge.enable_external_apis:
+                        still_poor = self._assess_thought_quality(thought, text_in, reason)
+                        uncertain = any(u in thought.lower() for u in ("nem tudom", "bizonytalan", "lehetetlen", "nem derül ki"))
+                        if still_poor or uncertain or len(text_in) >= 500:
+                            adv = self.dev_advisor_bridge.ask(
+                                AdvisorRequest(
+                                    purpose=AdvisorPurpose.LEARNING,
+                                    topic=f"Logikai tanulás: {text_in[:90]}",
+                                    question=(
+                                        "Oldd meg pontosan és vezesd le tömören magyarul (max 4 mondatban), "
+                                        f"hogy megtaníthassam magamnak:\n{text_in[:1800]}"
+                                    ),
+                                )
+                            )
+                            if adv.ok and adv.summary and adv.provider != "antigravity_bridge":
+                                thought = adv.summary[:900]
+                                self.hybrid_memory.record_experience(
+                                    source=f"advisor_{adv.provider}",
+                                    topic=self._active_topic,
+                                    summary=f"Tanult megoldás ({adv.provider}): {thought[:240]}",
+                                    vec_48d=embed_48d(thought),
+                                    goal_type="LEARNING",
+                                    action_taken="complex_puzzle_learn",
+                                    strategy_id="peer_learning_bridge",
+                                    outcome_status="success",
+                                    valence=0.65,
+                                    salience=0.88,
+                                    promote_semantic=True,
+                                )
+
                     ready_label = f"CORTEX_READY ({self._gguf_path.name if self._gguf_path else 'gguf'}, T={temp_t:.2f})"
                 else:
                     ready_label = "CORTEX_READY"
@@ -1057,10 +1122,44 @@ class SovereignBrain:
                     self._cortex_status = f"CORTEX_ERROR ({exc})"
 
     @staticmethod
+    def _is_complex_reasoning_task(text: str) -> bool:
+        clean = (text or "").strip()
+        low = clean.lower()
+        cues = ("feladvány", "rejtvény", "kérdés:", "kié a", "melyik ház", "logik", "számold", "bizonyítsd", "egyenlet")
+        return len(clean) >= 240 or any(c in low for c in cues)
+
+    @staticmethod
+    def _assess_thought_quality(thought: str, text_in: str, reason: str) -> Optional[str]:
+        """Pre-emission quality check: catches input echoing, ellipsis truncation, English drift, refusals."""
+        t = (thought or "").strip()
+        if len(t) < 12:
+            return "too_short"
+        if t.endswith("...") or "(folytatnám" in t.lower() or "folytatom..." in t.lower():
+            return "incomplete_ellipsis"
+        if text_in and len(text_in) >= 60:
+            t_low = re.sub(r"\s+", " ", t.lower())
+            in_low = re.sub(r"\s+", " ", text_in.lower())
+            if in_low[:60] in t_low or t_low.startswith("a feladvány:"):
+                return "echo_input"
+            t_words = t_low.split()
+            if len(t_words) >= 8:
+                grams = [" ".join(t_words[i : i + 4]) for i in range(len(t_words) - 3)]
+                hits = sum(1 for g in grams if g in in_low)
+                if grams and (hits / len(grams)) >= 0.45:
+                    return "echo_input"
+        en_sw = {"the", "is", "are", "with", "that", "this", "who", "owns", "house", "drinks", "smokes"}
+        words = re.findall(r"[a-zA-ZáéíóöőúüűÁÉÍÓÖŐÚÜŰ]+", t.lower())
+        if words and sum(1 for w in words if w in en_sw) > max(4, len(words) // 4):
+            return "english_drift"
+        if reason == "text_input" and any(p in t.lower() for p in ("még nem értek el bármilyen következtetést", "első képkockát elemzem")):
+            return "off_topic_refusal"
+        return None
+
+    @staticmethod
     def _classify_dev_or_search(thought: str) -> Tuple[str, str]:
         """Distinguishes true dev/upgrade tags from bare informational KÉRÉS: topic slips."""
         m_explicit = re.search(
-            r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|[ÚU]J\s+K[EÉ]PESS[EÉ]G)\s*:\s*(.+)",
+            r"(?:FEJLESZT[EÉ]S(?:I\s+K[EÉ]R[EÉ]S)?|[ÚU]J\s+K[EÉ]PESS[EÉ]G|(?:K[EÉ]RJ[ÜU]NK\s+)?T[ÁA]MOGAT[ÁA]S|NAGY[\-\s]+FEJLESZT[EÉ]S)\s*:\s*(.+)",
             thought or "",
             re.IGNORECASE,
         )
@@ -1069,7 +1168,7 @@ class SovereignBrain:
         m_req = re.search(r"K[EÉ]R[EÉ]?S(?:EM)?\s*:\s*(.+)", thought or "", re.IGNORECASE)
         if m_req:
             cand = m_req.group(1).strip()
-            dev_kw = ("modul", "képesség", "algoritmus", "eszköz", "rendszer", "api", "integr", "javít", "kód", "hálózat")
+            dev_kw = ("modul", "képesség", "algoritmus", "eszköz", "rendszer", "api", "integr", "javít", "kód", "hálózat", "fejleszt")
             if len(cand.split()) >= 3 or any(k in cand.lower() for k in dev_kw):
                 return cand, ""
             return "", cand
@@ -1485,7 +1584,7 @@ class SovereignBrain:
             self._dispatch_cortex_wake("thalamus_ping", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             self._vis_event.set()
             curiosity_triggered = True
-        elif self._foraging_fresh and self._cortex_queue.empty():
+        elif self._foraging_fresh and self._cortex_queue.empty() and (t_now - self._last_human_chat_time) >= 35.0 and self.working_memory.foreground.goal_type != "CONVERSE":
             self._dispatch_cortex_wake("foraging_discovery", self._foraging_summary[:180], pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif gate_rising_edge and dom_idx in (2, 3, 4) and float(maslow_snap[dom_idx]) >= self.curiosity_vacuum_threshold:

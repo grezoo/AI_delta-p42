@@ -170,11 +170,19 @@ def test_skill_tdd_register_invoke_and_tamper(tmp_path):
         FailureSignal(source="sandbox", topic="t", strategy_id="skill_synthesis", error_signature=syn_rep.error_signature)
     ).category.value == "sandbox_error"
 
-    # KÉRÉS (bare topic) vs FEJLESZTÉS (real engineering request) disambiguation
+    # KÉRÉS (bare topic) vs FEJLESZTÉS / KÉRJÜNK TÁMOGATÁS disambiguation + Quality Gate
     dev1, srch1 = SovereignBrain._classify_dev_or_search("Érdekel.\nKÉRÉS: szuperintelligencia")
     assert dev1 == "" and srch1 == "szuperintelligencia"
     dev2, srch2 = SovereignBrain._classify_dev_or_search("FEJLESZTÉS: gyorsabb vektor indexelő modul")
     assert dev2 == "gyorsabb vektor indexelő modul" and srch2 == ""
+    dev3, _ = SovereignBrain._classify_dev_or_search("KÉRJÜNK TÁMOGATÁS: NAGY-fejlesztés")
+    assert dev3 == "NAGY-fejlesztés"
+
+    einstein_sample = "A feladvány: Van 5 ház, mindegyik más színű. A kérdés: Kié a hal? Minden házban..."
+    assert SovereignBrain._is_complex_reasoning_task(einstein_sample) is True
+    assert SovereignBrain._assess_thought_quality("A feladvány: Van 5 ház, mindegyik más színű.", einstein_sample, "text_input") == "echo_input"
+    assert SovereignBrain._assess_thought_quality("Érdekel... (folytatnám", "", "thalamus_ping") == "incomplete_ellipsis"
+    assert SovereignBrain._assess_thought_quality("A német tartja a halat a zöld házban.", einstein_sample, "text_input") is None
 
 
 def test_hybrid_memory_and_2pc_rollback(tmp_path):

@@ -26,6 +26,9 @@ _STOPWORDS = frozenset({
     "erről", "arról", "velem", "nekem", "neked", "tudod", "látsz", "hallod", "szóval",
     "téma", "témának", "témáról", "témát", "indítása", "vélemény", "véleményed",
     "olvass", "keress", "nézz", "új", "jól", "igen", "persze", "nagyon", "kicsit",
+    "minden", "egyik", "mindegyik", "valamelyik", "különböző", "más", "olyan", "különösen",
+    "szívesen", "bizonyos", "mellett", "tulajdonosa", "személy", "első", "második", "középső",
+    "balra", "jobbra", "fogalom", "fogalmak", "például", "többek", "amely", "kérdés", "feladvány",
     "the", "and", "for", "with", "that", "this", "from", "are", "was", "have",
 })
 
