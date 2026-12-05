@@ -30,6 +30,7 @@ _STOPWORDS = frozenset({
     "szívesen", "bizonyos", "mellett", "tulajdonosa", "személy", "első", "második", "középső",
     "balra", "jobbra", "fogalom", "fogalmak", "például", "többek", "amely", "kérdés", "feladvány",
     "van", "azt", "ezen", "mesélj", "röviden", "rövid", "látom", "kamerán", "ismeretlen", "néven",
+    "mire", "kíváncsi", "honnan", "merre", "hova", "mikor", "kiről", "miről", "arról",
     "the", "and", "for", "with", "that", "this", "from", "are", "was", "have",
 })
 

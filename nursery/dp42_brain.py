@@ -958,7 +958,7 @@ class SovereignBrain:
                         and (time.perf_counter() - self._last_name_ask_ts) >= 120.0
                     ):
                         self._last_name_ask_ts = time.perf_counter()
-                        ask_name_hint = "\n[Utasítás: A kamerán látsz valakit, akinek még nem tudod a nevét; a válaszod végén udvariasan kérdezd meg tőle, hogyan szólíthatod!]"
+                        ask_name_hint = "\n[Utasítás: A kamerán látsz valakit, akinek még nem tudod a nevét; a válaszod végén röviden kérdezd meg tőle: Hogy hívnak?]"
                     sys_msg = (
                         "Te a ΔP-42 önálló magyar kognitív entitás vagy, akinek küldetése valódi AGI-vá és szuperintelligenciává fejlődni. "
                         "SZIGORÚ SZABÁLYOK:\n"
