@@ -126,7 +126,7 @@ def _post_json(url: str, payload: Dict[str, Any], headers: Dict[str, str], timeo
 class GeminiAdvisor:
     name = "gemini"
 
-    def __init__(self, model: str = "gemini-2.5-flash") -> None:
+    def __init__(self, model: str = "gemini-3.5-flash") -> None:
         self.model = model
 
     def is_available(self) -> bool:
@@ -136,22 +136,26 @@ class GeminiAdvisor:
         key = KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY"))
         if not key:
             return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
-        try:
-            data = _post_json(
-                url,
-                {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"maxOutputTokens": 900, "temperature": 0.2},
-                },
-                headers={"x-goog-api-key": key},
-                timeout_s=timeout_s,
-            )
-            cands = data.get("candidates", [])
-            txt = cands[0]["content"]["parts"][0]["text"] if cands else ""
-            return AdvisorResponse(ok=bool(txt), provider=self.name, purpose="learning", summary=txt[:1600])
-        except Exception as exc:
-            return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=str(exc)[:140])
+        last_err = ""
+        for mdl in (self.model, "gemini-3.5-flash-lite", "gemini-flash-latest"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
+            try:
+                data = _post_json(
+                    url,
+                    {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"maxOutputTokens": 900, "temperature": 0.2},
+                    },
+                    headers={"x-goog-api-key": key},
+                    timeout_s=timeout_s,
+                )
+                cands = data.get("candidates", [])
+                txt = cands[0]["content"]["parts"][0]["text"] if cands else ""
+                if txt:
+                    return AdvisorResponse(ok=True, provider=self.name, purpose="learning", summary=txt[:1600])
+            except Exception as exc:
+                last_err = str(exc)[:140]
+        return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=last_err or "empty_response")
 
 
 class GroqAdvisor:
