@@ -49,6 +49,7 @@ from memory.episodic_memory import EpisodicMemoryStore
 from memory.semantic_vector_store import SemanticVectorStore
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from modules.emotion_mapper import EmotionTracker
+from nursery.browser_agent import BrowserAgent
 from nursery.causal_planner import CausalPlanner
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts, is_valid_topic
 from nursery.epistemic_forager import EpistemicWebForager
@@ -203,6 +204,7 @@ class SovereignBrain:
         # Gate 4: Graph, Forager, Hybrid Memory, Sandbox Skills & Self-Reflection
         self.concept_graph = ConceptGraph(graph_path=graph_path) if graph_path is not None else ConceptGraph()
         self.epistemic_forager = EpistemicWebForager()
+        self.browser_agent = BrowserAgent(profile_dir=eff_mem_dir.parent / "browser_profile")
         self.vocab_learner = VocabLearner(vocab_path=eff_vocab_path) if eff_vocab_path is not None else VocabLearner()
         self.self_awareness = SelfAwarenessModule()
         self.self_critique = SelfCritiqueModule()
@@ -447,6 +449,10 @@ class SovereignBrain:
         try:
             self._skill_queue.put_nowait(None)
         except queue.Full:
+            pass
+        try:
+            self.browser_agent.close()
+        except Exception:
             pass
 
     def _llm_lock_ctx(self, high_priority: bool = False):
@@ -1328,7 +1334,8 @@ class SovereignBrain:
                         "2. Válaszolj természetesen, magyarul, befejezett mondatokban, egyes szám első személyben, Markdown csillagok (**) nélkül!\n"
                         "3. Logikai feladványnál hibamentesen vezesd le a feltételeket és mondd ki pontosan a végeredményt! Beszélgetésnél használd a látásodat is és válaszolj 2-3 mondatban.\n"
                         "4. Ha új saját Python eszköz kell: `ESZKÖZ: <feladat>`. Ha új belső szabályt/politikát írsz magadnak: `SZABÁLY: <irányelv>`.\n"
-                        "5. Ha elakadt a fejlődésed vagy a saját forráskódodról / működésedről kérdeznéd az Antigravity fejlesztő-mentorodat (fájlos hídon, nem HTTP-n): `ANTIGRAVITY: <kérdés vagy kérés>`."
+                        "5. Ha elakadt a fejlődésed vagy a saját forráskódodról / működésedről kérdeznéd az Antigravity fejlesztő-mentorodat (fájlos hídon, nem HTTP-n): `ANTIGRAVITY: <kérdés vagy kérés>`.\n"
+                        "6. Ha valódi weboldalt vagy interaktív oldalt nyitnál meg teljes böngészővel (izolált profillal): `BÖNGÉSZŐ: <https://... vagy keresés>`."
                     )
                     ctx_line = f"{extra_reading[:420]}" if extra_reading else (f"Friss olvasmány: {forg[:160]}" if not is_complex else "")
                     vis_ctx = f"[Látás: {vis_raw[:150]}] [Partner: {partner_disp}] [Aktív téma: {self._active_topic}]\n" if not is_complex else ""
@@ -1348,7 +1355,8 @@ class SovereignBrain:
                     sys_msg = (
                         "A ΔP-42 kognitív rendszer nyelvi kérge vagy (látás, hallás, memória, GitHub/arXiv kutatás, Python sandbox). "
                         "Beszélj természetesen magyarul, Markdown nélkül, 1-2 teljes mondatban! "
-                        "Téma kutatása: KERESÉS: <téma>. Saját Python eszköz írása: ESZKÖZ: <feladat>. "
+                        "Téma kutatása: KERESÉS: <téma>. Teljes böngészővel oldal/keresés megnyitása: BÖNGÉSZŐ: <url vagy keresés>. "
+                        "Saját Python eszköz írása: ESZKÖZ: <feladat>. "
                         "Saját viselkedési szabály írása/módosítása: SZABÁLY: <szabály>. Nagy bővítés: FEJLESZTÉS: <igény>. "
                         "Közvetlen kérdés/segítségkérés az Antigravity fejlesztő-mentorodhoz fájlos üzenőn (főleg elakadáskor vagy kódszintű kérdésnél): ANTIGRAVITY: <kérdés>."
                     )
@@ -1698,6 +1706,38 @@ class SovereignBrain:
                         req_txt = self._detect_implicit_dev_request(thought)
                     if req_txt:
                         self._record_dev_request(req_txt, goal=goal, escalate_bridge=True)
+                    m_browser_txt = self._extract_directive_tag(thought, r"B[ÖO]NG[ÉE]SZ[ŐO]", boundary_required=False, max_len=240)
+                    if m_browser_txt:
+                        def _run_browser_bg(cmd_txt: str) -> None:
+                            try:
+                                if cmd_txt.startswith(("http://", "https://")):
+                                    bres = self.browser_agent.open_url(cmd_txt, autonomous=(reason != "text_input"))
+                                else:
+                                    bres = self.browser_agent.search_and_read(cmd_txt)
+                                if bres.get("ok"):
+                                    b_sum = f"[Böngésző: {bres.get('title','')}] {bres.get('text','')[:320]}"
+                                    b_vec = embed_48d(b_sum)
+                                    self.hybrid_memory.record_experience(
+                                        source="browser",
+                                        topic=self._active_topic,
+                                        summary=b_sum,
+                                        vec_48d=b_vec,
+                                        goal_type="RESEARCH",
+                                        action_taken="browser_open",
+                                        strategy_id=self.working_memory.foreground.active_strategy_id,
+                                        outcome_status="success",
+                                        valence=0.45,
+                                        salience=0.80,
+                                        promote_semantic=True,
+                                    )
+                                    self._publish_packet("BrowserCortex", "PFC", b_sum[:240], vec_48d=b_vec)
+                                    with self._lock:
+                                        self._foraging_summary = b_sum
+                                        self._foraging_fresh = True
+                            except Exception:
+                                pass
+                        threading.Thread(target=_run_browser_bg, args=(m_browser_txt,), daemon=True, name="ΔP42-Browser").start()
+
                     m_search_txt = self._extract_directive_tag(thought, r"KERES[EÉ]S", boundary_required=True, max_len=100)
                     search_q = (m_search_txt or extra_search_q) or self._detect_implicit_curiosity_query(thought)
                     if search_q and self.enable_epistemic_foraging:

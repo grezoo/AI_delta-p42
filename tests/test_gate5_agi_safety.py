@@ -554,6 +554,13 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     assert up_res["ok"] is True and up_res["mode"] == "synthesized"
     assert brain.skill_registry.skills["stat_avg_tool"].version >= 2
 
+    # Isolated Playwright BrowserAgent enforces banking/SSRF block & parses BÖNGÉSZŐ: directive
+    assert SovereignBrain._extract_directive_tag("BÖNGÉSZŐ: https://arxiv.org/abs/2401.00001\nESZKÖZ: elemző", r"B[ÖO]NG[ÉE]SZ[ŐO]", boundary_required=False) == "https://arxiv.org/abs/2401.00001"
+    b_block = brain.browser_agent.open_url("https://otpbank.hu/", autonomous=True)
+    assert b_block["ok"] is False and "blocked" in b_block["error"]
+    b_ssrf = brain.browser_agent.open_url("http://127.0.0.1:8742/api/state", autonomous=True)
+    assert b_ssrf["ok"] is False
+
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")
     assert bad_sk["ok"] is False
