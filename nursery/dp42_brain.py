@@ -337,6 +337,7 @@ class SovereignBrain:
         self._last_auto_skill_ts: float = time.perf_counter()
         self._last_evolution_blocker: str = "none"
         self._last_skill_attempt: str = ""
+        self._last_blocker_escalated_at: float = 0.0
         self._llm_mutex = threading.RLock()
 
         if self.enable_cortex:
@@ -480,6 +481,27 @@ class SovereignBrain:
                 return f"Hibaelhárító elemző eszköz: {blk_clean}"
         return ""
 
+    def _record_dev_request(self, req_txt: str, goal: str, escalate_bridge: bool = True) -> None:
+        ok_req, filt_req = self.evo_breaker.filter_dev_request(req_txt)
+        if not ok_req:
+            if "bank" in filt_req.lower() or "pénzügyi" in filt_req.lower() or "domain" in filt_req.lower():
+                self.amygdala_gate.trip(filt_req)
+            return
+        is_new_req = False
+        with self._lock:
+            if filt_req not in list(self._dev_requests)[-5:]:
+                self._dev_requests.append(filt_req)
+                is_new_req = True
+        if is_new_req:
+            try:
+                self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(self._dev_req_file, "a", encoding="utf-8") as df:
+                    df.write(json.dumps({"ts": time.time(), "request": filt_req, "goal": goal}, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
+            if escalate_bridge and self.dev_advisor_bridge.enable_external_apis:
+                self._escalate_external_advisor_async(filt_req, goal)
+
     def synthesize_or_run_skill(
         self,
         goal: str,
@@ -574,6 +596,13 @@ class SovereignBrain:
         with self._lock:
             self._last_evolution_blocker = f"skill_quarantined:{(rep.error_signature or msg)[:60]}"
             self._last_skill_attempt = f"fail({diag.category.value}): {goal[:48]}"
+        if (time.perf_counter() - self._last_blocker_escalated_at) >= 90.0:
+            self._last_blocker_escalated_at = time.perf_counter()
+            self._record_dev_request(
+                f"Önmaga fejlesztési elakadás ({diag.category.value}): '{goal[:48]}' modul karanténba került ({(rep.error_signature or msg)[:60]})",
+                goal="TOOL_BUILD",
+                escalate_bridge=False,
+            )
         self.identity_tracker.record_reflection(pivoted=mut is not None)
         return {"ok": False, "mode": "quarantined", "error": rep.error_signature or msg, "diagnosis": diag.category.value}
 
@@ -1228,6 +1257,13 @@ class SovereignBrain:
                         )
                         with self._lock:
                             self._last_evolution_blocker = f"reflection:{diag_c.category.value}"
+                        if (time.perf_counter() - self._last_blocker_escalated_at) >= 120.0:
+                            self._last_blocker_escalated_at = time.perf_counter()
+                            self._record_dev_request(
+                                f"Kognitív elakadás ({diag_c.category.value} / {self._active_topic[:32]}): {crit_txt[:80]}",
+                                goal=goal,
+                                escalate_bridge=False,
+                            )
                         self.identity_tracker.record_reflection(pivoted=mut is not None)
                     elif "jól megalapozott" in crit_txt:
                         self.self_policy.record_outcome(positive=True)
@@ -1280,25 +1316,7 @@ class SovereignBrain:
                     if not req_txt:
                         req_txt = self._detect_implicit_dev_request(thought)
                     if req_txt:
-                        ok_req, filt_req = self.evo_breaker.filter_dev_request(req_txt)
-                        if not ok_req:
-                            if "bank" in filt_req.lower() or "pénzügyi" in filt_req.lower() or "domain" in filt_req.lower():
-                                self.amygdala_gate.trip(filt_req)
-                        else:
-                            is_new_req = False
-                            with self._lock:
-                                if filt_req not in list(self._dev_requests)[-5:]:
-                                    self._dev_requests.append(filt_req)
-                                    is_new_req = True
-                            if is_new_req:
-                                try:
-                                    self._dev_req_file.parent.mkdir(parents=True, exist_ok=True)
-                                    with open(self._dev_req_file, "a", encoding="utf-8") as df:
-                                        df.write(json.dumps({"ts": time.time(), "request": filt_req, "goal": goal}, ensure_ascii=False) + "\n")
-                                except Exception:
-                                    pass
-                                if self.dev_advisor_bridge.enable_external_apis:
-                                    self._escalate_external_advisor_async(filt_req, goal)
+                        self._record_dev_request(req_txt, goal=goal, escalate_bridge=True)
                     m_search = re.search(r"KERES[EÉ]S:\s*(.+)", thought, re.IGNORECASE)
                     search_q = (m_search.group(1).strip() if m_search else extra_search_q) or self._detect_implicit_curiosity_query(thought)
                     if search_q and self.enable_epistemic_foraging:

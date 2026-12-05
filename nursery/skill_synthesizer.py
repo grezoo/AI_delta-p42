@@ -96,12 +96,30 @@ def run(context: dict) -> dict:
 '''
 
     def _generate_candidate(self, goal: str, skill_id: str, error_feedback: str = "") -> str:
+        prompt = (
+            "FELADAT: Írj egy TÖMÖR (max 28 sor, rövid docstring nélkül!), futtatható Python készség-modult.\n"
+            "SZIGORÚ SZABÁLYOK:\n"
+            "- KIZÁRÓLAG ezek importálhatók: math, statistics, re, json, collections, itertools, numpy.\n"
+            "- SZIGORÚAN TILOS bármilyen más modul (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, subprocess, socket, urllib, eval, exec, open).\n"
+            "- Kötelező: `SKILL_META = {'name': ..., 'description': ...}` és `def run(context: dict) -> dict`.\n"
+            "- FONTOS: A visszatérő `dict` MINDIG tartalmazza az `'ok': True` kulcsot, és `context.get(...)` alapértelmezést használj, hogy üres `{}` bemenet se dobjon hibát!\n"
+            "- CSAK egyetlen ```python ... ``` kódblokkot írj, magyarázat nélkül!\n"
+            f"Cél: {goal}\nSkill ID: {skill_id}\n"
+        )
+        if error_feedback:
+            prompt += f"Előző sandbox hiba (KÖTELEZŐ JAVÍTANI!): {error_feedback}\n"
+
         if error_feedback and self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
             try:
-                resp = self.dev_advisor.ask_for_learning(
-                    topic=f"Python skill javítás ({goal[:70]}): írj csak tiszta `SKILL_META` + `def run(context: dict) -> dict` Python kódot stdlib modulokkal",
-                    error_context=error_feedback,
-                    purpose="skill_review",
+                from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest
+
+                resp = self.dev_advisor.ask(
+                    AdvisorRequest(
+                        purpose=AdvisorPurpose.SKILL_REVIEW,
+                        topic=f"Python skill modul: {skill_id}",
+                        question=prompt,
+                        error_context=error_feedback,
+                    )
                 )
                 raw_adv = (getattr(resp, "code_suggestion", "") or getattr(resp, "summary", "")) if resp else ""
                 if raw_adv:
@@ -112,18 +130,6 @@ def run(context: dict) -> dict:
                 pass
 
         if self.cortex_generate_fn is not None:
-            prompt = (
-                "FELADAT: Írj egy TÖMÖR (max 28 sor), tiszta Python készség-modult.\n"
-                "SZABÁLYOK:\n"
-                "- Csak stdlib (math, statistics, re, json, collections, itertools, numpy) használható.\n"
-                "- TILOS: os, sys, subprocess, socket, urllib, eval, exec, open.\n"
-                "- Kötelező: `SKILL_META` dict és `def run(context: dict) -> dict` függvény.\n"
-                "- FONTOS: A visszatérő `dict` MINDIG tartalmazza az `'ok': True` kulcsot, és `context.get(...)` alapértelmezést használj, hogy üres `{}` bemenet se dobjon hibát!\n"
-                "- CSAK tiszta Python kódot válaszolj, magyarázat nélkül!\n"
-                f"Cél: {goal}\nSkill ID: {skill_id}\n"
-            )
-            if error_feedback:
-                prompt += f"Előző sandbox hiba (JAVÍTSD!): {error_feedback}\n"
             try:
                 raw = self.cortex_generate_fn(prompt)
                 code = self._extract_python_block(raw)

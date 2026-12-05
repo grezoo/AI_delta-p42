@@ -155,7 +155,7 @@ class GeminiAdvisor:
                 cands = data.get("candidates", [])
                 txt = cands[0]["content"]["parts"][0]["text"] if cands else ""
                 if txt:
-                    return AdvisorResponse(ok=True, provider=self.name, purpose="learning", summary=txt[:1600])
+                    return AdvisorResponse(ok=True, provider=self.name, purpose="learning", summary=txt[:3600])
             except Exception as exc:
                 last_err = str(exc)[:140]
         return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=last_err or "empty_response")
@@ -191,7 +191,7 @@ class GroqAdvisor:
                 msg = data["choices"][0]["message"]
                 txt = (msg.get("content") or "").strip()
                 if txt and not txt.startswith(("We need to solve", "Let's solve")):
-                    return AdvisorResponse(ok=True, provider=self.name, purpose="learning", summary=txt[:1600])
+                    return AdvisorResponse(ok=True, provider=self.name, purpose="learning", summary=txt[:3600])
             except Exception as exc:
                 last_err = str(exc)[:140]
         return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error=last_err or "empty_response")
