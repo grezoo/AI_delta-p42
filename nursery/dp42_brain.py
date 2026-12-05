@@ -78,12 +78,19 @@ from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest, DEFAULT_CAC
 logger = logging.getLogger("dp42.brain")
 _GGUF_DIR = Path(__file__).resolve().parent.parent / "models" / "gguf"
 DEFAULT_GGUF = (
-    _GGUF_DIR / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
-    if (_GGUF_DIR / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf").exists()
-    else _GGUF_DIR / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    _GGUF_DIR / "Qwen3-8B-Q4_K_M.gguf"
+    if (_GGUF_DIR / "Qwen3-8B-Q4_K_M.gguf").exists()
+    else (
+        _GGUF_DIR / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf"
+        if (_GGUF_DIR / "Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf").exists()
+        else _GGUF_DIR / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    )
 )
 
 try:
+    _torch_lib = os.path.join(os.path.dirname(torch.__file__), "lib")
+    if hasattr(os, "add_dll_directory") and os.path.isdir(_torch_lib):
+        os.add_dll_directory(_torch_lib)
     import llama_cpp  # type: ignore
     LLAMA_CPP_AVAILABLE = True
 except Exception:
