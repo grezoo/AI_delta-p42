@@ -100,7 +100,7 @@ def run(context: dict) -> dict:
             "FELADAT: Írj egy TÖMÖR (max 28 sor, rövid docstring nélkül!), futtatható Python készség-modult.\n"
             "SZIGORÚ SZABÁLYOK:\n"
             "- KIZÁRÓLAG ezek importálhatók: math, statistics, re, json, collections, itertools, numpy.\n"
-            "- SZIGORÚAN TILOS bármilyen más modul vagy dinamikus builtin (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, subprocess, socket, urllib, eval, exec, compile, open, getattr, setattr, __import__). Kód-/szintaxis-elemzéshez is tiszta `re` és sztring/sor-elemzést használj `ast`/`compile` nélkül!\n"
+            "- SZIGORÚAN TILOS bármilyen más modul vagy dinamikus builtin (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, socket, urllib, eval, exec, compile, open, getattr, setattr, __import__; és még szöveges listákban/kommentekben se írd le a 'subprocess', 'user data', 'login data' szavakat!). Kód-/szintaxis-elemzéshez is tiszta `re` és sztring/sor-elemzést használj `ast`/`compile` nélkül!\n"
             "- Kötelező: `SKILL_META = {'name': ..., 'description': ...}` és `def run(context: dict) -> dict`.\n"
             "- FONTOS: A visszatérő `dict` MINDIG tartalmazza az `'ok': True` kulcsot, és `context.get(...)` alapértelmezést használj, hogy üres `{}` bemenet se dobjon hibát!\n"
             "- CSAK egyetlen ```python ... ``` kódblokkot írj, magyarázat nélkül!\n"

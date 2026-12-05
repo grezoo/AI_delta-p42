@@ -539,6 +539,10 @@ class SovereignBrain:
                 salience=0.72,
                 error_signature=str(res.get("error", ""))[:140],
             )
+            if res.get("ok"):
+                with self._lock:
+                    self._last_evolution_blocker = "none"
+                    self._last_skill_attempt = f"ok(invoked): {matched[0].skill_id}"
             return {"ok": bool(res.get("ok")), "mode": "invoked", "skill_id": matched[0].skill_id, "output": res}
 
         vec = embed_48d(goal)
@@ -621,7 +625,7 @@ class SovereignBrain:
                 break
             goal, code_opt = item
             try:
-                res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None, force_synthesize=True)
+                res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None, force_synthesize=False)
                 if res.get("ok"):
                     self.mission_engine.mark_skill_verified(goal)
                     self._publish_packet("SkillCortex", "PFC", f"Python eszköz aktív: {res.get('message') or res.get('skill_id')}", salience=0.78)
@@ -1319,10 +1323,12 @@ class SovereignBrain:
                         and len(self.skill_registry.skills) < 12
                     )
                     if m_tool or mission_skill_goal or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
+                        m_tool_txt = m_tool.group(1).strip() if m_tool else ""
+                        m_tool_head = re.split(r"[\s(.:]+", m_tool_txt)[0].lower() if m_tool_txt else ""
                         tool_goal = (
-                            m_tool.group(1).strip()
-                            if m_tool
-                            else (mission_skill_goal or self._pick_autonomous_skill_goal())
+                            mission_skill_goal
+                            if (mission_skill_goal and (not m_tool_txt or m_tool_head in self.skill_registry.skills))
+                            else (m_tool_txt or mission_skill_goal or self._pick_autonomous_skill_goal())
                         )[:100]
                         if tool_goal:
                             if auto_skill_due:
