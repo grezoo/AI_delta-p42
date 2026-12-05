@@ -176,6 +176,7 @@ class VideoForager:
             return ""
         frames: List[Any] = []
         max_faces = 0
+        sample_jpeg: Optional[bytes] = None
         for idx in ("1", "2", "3"):
             url = f"https://i.ytimg.com/vi/{video_id}/{idx}.jpg"
             ok, _ = SafetyGuard.validate_url(url, autonomous=True)
@@ -185,6 +186,8 @@ class VideoForager:
                 req = urllib.request.Request(url, headers={"User-Agent": "DeltaP42/2.0 (Educational Vision)"})
                 with urllib.request.urlopen(req, timeout=2.5) as resp:
                     raw = resp.read(200_000)
+                if sample_jpeg is None and raw:
+                    sample_jpeg = raw
                 arr = np.frombuffer(raw, dtype=np.uint8)
                 img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
                 if img is None:
@@ -204,7 +207,31 @@ class VideoForager:
             diffs = [float(np.mean(np.abs(frames[i + 1].astype("float32") - frames[i].astype("float32")))) for i in range(len(frames) - 1)]
             scene_diff = sum(diffs) / max(1, len(diffs))
         scene_type = "dinamikus többjelenetes/interakciós videó" if scene_diff >= 18.0 else "stabil előadás/párbeszéd beállítás"
-        return f"Képi kulcskockák ({len(frames)}/3): max_arc={max_faces}, {scene_type}"
+        vision_desc = self._describe_keyframe_vision(sample_jpeg) if sample_jpeg else ""
+        base = f"Képi kulcskockák ({len(frames)}/3): max_arc={max_faces}, {scene_type}"
+        return f"{base} | Jelenet: {vision_desc}" if vision_desc else base
+
+    def _describe_keyframe_vision(self, jpeg_bytes: bytes) -> str:
+        """Use Gemini Vision if available to describe what happens in the video keyframe."""
+        import os
+        api_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+        if not api_key or not jpeg_bytes:
+            return ""
+        try:
+            from google import genai
+            from google.genai import types
+            client = genai.Client(api_key=api_key)
+            resp = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=[
+                    types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg"),
+                    "Mit látsz ezen a videó-jelenetképen? Írd le 1 rövid magyar mondatban, mit csinálnak az emberek vagy mire használják a tárgyakat.",
+                ],
+            )
+            txt = (getattr(resp, "text", None) or "").strip()
+            return _clean_text(txt, max_len=160)
+        except Exception:
+            return ""
 
     def _fetch_description(self, video_id: str, max_chars: int = 360) -> str:
         """Fallback: extract video description from YouTube watch page HTML."""
