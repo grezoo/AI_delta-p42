@@ -54,6 +54,7 @@ from nursery.epistemic_forager import EpistemicWebForager
 from nursery.hu_nlp import analyze_hungarian_text
 from nursery.hybrid_memory import HybridMemorySystem
 from nursery.identity_tracker import DEFAULT_IDENTITY_FILE, PersonalityTracker
+from nursery.research_missions import ResearchMissionEngine
 from nursery.safety_guard import (
     FinancialDLPFilter,
     SafetyGuard,
@@ -245,6 +246,7 @@ class SovereignBrain:
         )
         self.self_reflection = SelfReflectionEngine(self_critique=self.self_critique)
         self.self_policy = SelfPolicyEngine(policy_path=eff_mem_dir / "self_policies.json")
+        self.mission_engine = ResearchMissionEngine(missions_path=eff_mem_dir / "research_missions.json")
         self.identity_tracker = PersonalityTracker(identity_path=eff_id_path)
 
         self.enable_cortex = bool(enable_cortex)
@@ -710,6 +712,14 @@ class SovereignBrain:
                 ):
                     continue
                 self._last_epistemic_time = now
+                mq = self.mission_engine.next_search_query()
+                if mq:
+                    self._run_epistemic_search(mq, force=True)
+                    with self._lock:
+                        ep_m = self._latest_epistemic_summary
+                    if ep_m:
+                        self.mission_engine.record_research_hit(ep_m)
+                    continue
                 with self._lock:
                     rec_p = self._recognized_person
                     vis_p = self._visual_percept
@@ -1030,15 +1040,27 @@ class SovereignBrain:
                         "Saját viselkedési szabály írása/módosítása: SZABÁLY: <szabály>. Nagy bővítés: FEJLESZTÉS: <igény>."
                     )
                     resume_hint = "[Visszatérés a félbehagyott munkához]\n" if reason == "resume_background" else ""
+                    active_m = self.mission_engine.get_active_mission()
+                    mission_ctx = ""
+                    mission_prompt = text_in[:180]
+                    if active_m is not None:
+                        if active_m.phase == "RESEARCH":
+                            mission_prompt = text_in[:180] or f"Alfeladat (KUTATÁS): Foglald össze az olvasmányból az okokat és definíciót: {active_m.objective[:130]}"
+                        elif active_m.phase == "COMPARE_SELF":
+                            mission_prompt = text_in[:180] or f"Alfeladat (ÖSSZEVETÉS): Tények: {' ; '.join(active_m.findings[-2:])[:130]} — Miben tér el ettől a ΔP-42 működése?"
+                        elif active_m.phase == "RESOLVE_AND_BUILD":
+                            mission_prompt = text_in[:180] or f"Alfeladat (MEGOLDÁS): Feltárt eltérés: {' ; '.join(active_m.differences[-1:])[:120]} — Adj SZABÁLY: és/vagy ESZKÖZ: megoldást!"
+                        mission_ctx = f"[Alfeladat ({active_m.phase}): {active_m.title[:68]} | Tények={len(active_m.findings)} Eltérés={len(active_m.differences)}]\n"
                     pol_ctx = f"[Saját szabályaim: {policy_line[:140]}]\n" if policy_line else ""
                     ctx_head = (
                         f"{resume_hint}"
+                        f"{mission_ctx}"
                         f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')} | Blocker: {self._last_evolution_blocker}]\n"
                         f"{pol_ctx}"
                         f"[Önkritika: {self.self_critique.last_critique[:70]}] [Arc: {faces_now}, {partner_disp[:38]}]\n"
                         f"[Látás: {vis[:100]}] [Olvasmány: {forg[:90]}] [Memória: {hybrid_str[:90]}]"
                     )
-                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {text_in[:180] or 'Elemezd a saját hibajelzéseidet, az olvasmányokat, és dönts: mit kutass, milyen saját Python eszközt vagy szabályt írj magadnak!'}"
+                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or 'Elemezd a saját hibajelzéseidet, az olvasmányokat, és dönts: mit kutass, milyen saját Python eszközt vagy szabályt írj magadnak!'}"
 
                 thought = ""
                 if self._llm is not None:
@@ -1194,6 +1216,14 @@ class SovereignBrain:
                             reason="önálló SZABÁLY-alkotás",
                         )
 
+                    mission_skill_goal = ""
+                    if reason != "text_input":
+                        prev_m = self.mission_engine.get_active_mission()
+                        prev_phase = prev_m.phase if prev_m else ""
+                        upd_m = self.mission_engine.record_cortex_progress(thought)
+                        if upd_m is not None and prev_phase == "RESOLVE_AND_BUILD" and upd_m.skill_goal:
+                            mission_skill_goal = upd_m.skill_goal
+
                     m_tool = re.search(r"ESZK[ÖO]Z\s*:\s*(.+)", thought, re.IGNORECASE)
                     now_sk = time.perf_counter()
                     auto_skill_due = (
@@ -1203,8 +1233,12 @@ class SovereignBrain:
                         and self._skill_queue.empty()
                         and len(self.skill_registry.skills) < 12
                     )
-                    if m_tool or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
-                        tool_goal = (m_tool.group(1).strip() if m_tool else self._pick_autonomous_skill_goal())[:100]
+                    if m_tool or mission_skill_goal or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
+                        tool_goal = (
+                            m_tool.group(1).strip()
+                            if m_tool
+                            else (mission_skill_goal or self._pick_autonomous_skill_goal())
+                        )[:100]
                         if tool_goal:
                             if auto_skill_due:
                                 self._last_auto_skill_ts = now_sk

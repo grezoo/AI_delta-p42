@@ -392,6 +392,21 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     g1 = brain._pick_autonomous_skill_goal()
     assert g1 and ("temporal" in g1.lower() or "lora" in g1.lower() or "sleep" in g1.lower())
 
+    # Multi-stage ResearchMissionEngine advances RESEARCH -> COMPARE_SELF -> RESOLVE_AND_BUILD -> COMPLETED
+    brain.mission_engine.seed_default_user_missions()
+    snap_m0 = brain.mission_engine.snapshot()
+    assert snap_m0["total"] == 2 and snap_m0["active_phase"] == "RESEARCH"
+    q_first = brain.mission_engine.next_search_query()
+    assert q_first and "life" in q_first.lower()
+    brain.mission_engine.record_research_hit("[OpenAlex] Abiogenesis & adaptive predictive intelligence overview.")
+    brain.mission_engine.record_research_hit("[arXiv] Evolution of predictive nervous systems.")
+    assert brain.mission_engine.snapshot()["active_phase"] == "COMPARE_SELF"
+    brain.mission_engine.record_cortex_progress("Eltérés: ΔP-42 kevesebb prediktív visszacsatolást használ.")
+    assert brain.mission_engine.snapshot()["active_phase"] == "RESOLVE_AND_BUILD"
+    brain.mission_engine.record_cortex_progress("SZABÁLY: Növeld a prediktív hiba-visszacsatolást.")
+    assert brain.mission_engine.snapshot()["completed"] == 1
+    assert brain.mission_engine.snapshot()["active_id"] == "human_behavior_and_thought_structure"
+
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")
     assert bad_sk["ok"] is False

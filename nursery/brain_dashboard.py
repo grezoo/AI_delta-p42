@@ -40,12 +40,13 @@ poll();
 
 
 class BrainDashboardServer:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None, on_taste: Optional[Callable[[list], None]] = None, on_topic: Optional[Callable[[str], None]] = None) -> None:
+    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None, on_taste: Optional[Callable[[list], None]] = None, on_topic: Optional[Callable[[str], None]] = None, on_mission: Optional[Callable[[Dict[str, Any]], None]] = None) -> None:
         self.host = host
         self.port = int(port)
         self.on_say = on_say
         self.on_taste = on_taste
         self.on_topic = on_topic
+        self.on_mission = on_mission
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
@@ -126,6 +127,13 @@ class BrainDashboardServer:
                     t_name = str(data.get("topic", "")).strip()
                     if t_name and parent.on_topic:
                         parent.on_topic(t_name)
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"ok":true}')
+                elif self.path == "/api/mission":
+                    if parent.on_mission:
+                        parent.on_mission(data)
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()

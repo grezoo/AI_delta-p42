@@ -269,14 +269,27 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
         enable_external_advisors=True,
         face_rename_fn=_rename_face_hook,
     )
+    brain.mission_engine.seed_default_user_missions()
+
     def _on_topic(top: str) -> None:
         brain.set_active_topic(top, explicit=True)
         _enqueue_bounded(say_q, f"Új téma indítása: olvass utána a {top} témának, és mondd el a véleményedet!")
+
+    def _on_mission(data: Dict[str, Any]) -> None:
+        title = str(data.get("title", "")).strip()
+        if not title:
+            return
+        mid = str(data.get("mission_id") or f"user_{int(time.time())}")
+        queries = [str(q) for q in (data.get("queries") or [title]) if str(q).strip()]
+        obj = str(data.get("objective") or title)
+        sk = str(data.get("skill_goal") or "")
+        brain.mission_engine.add_mission(mid, title, queries, obj, skill_goal=sk)
 
     dash = BrainDashboardServer(
         on_say=lambda txt: _enqueue_bounded(say_q, txt),
         on_taste=lambda vec: _enqueue_bounded(taste_q, vec),
         on_topic=_on_topic,
+        on_mission=_on_mission,
     )
     port = dash.start()
     print(f"ΔP-42 Live Dashboard: http://127.0.0.1:{port}")
@@ -423,6 +436,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "skills": brain.skill_registry.snapshot() if hasattr(brain, "skill_registry") else {},
                     "reflection": brain.self_reflection.snapshot() if hasattr(brain, "self_reflection") else {},
                     "self_policy": brain.self_policy.snapshot() if hasattr(brain, "self_policy") else {},
+                    "missions": brain.mission_engine.snapshot() if hasattr(brain, "mission_engine") else {},
                     "evolution_diagnostics": {
                         "blocker": getattr(brain, "_last_evolution_blocker", "none"),
                         "last_skill_attempt": getattr(brain, "_last_skill_attempt", ""),

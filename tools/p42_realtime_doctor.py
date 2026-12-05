@@ -67,8 +67,10 @@ def main() -> None:
             strat = (st.get("working_memory") or {}).get("active_strategy_id") or "-"
             diag = st.get("evolution_diagnostics") or {}
             pol = st.get("self_policy") or {}
+            mis = st.get("missions") or {}
+            m_tag = f"{mis.get('active_id', '-')}:{mis.get('active_phase', '-')}(f={mis.get('findings_count', 0)},d={mis.get('differences_count', 0)})"
             print(
-                f"[t={st.get('tick')} | {topic} | id={ident} | strat={strat} | sk={sk_n} | pol={pol.get('active_count', 0)}(rw={pol.get('rewrite_count', 0)}) | blk={diag.get('blocker', 'none')} | wm={wm} | c={st.get('causal_links', 0)}] P42: {thought[:160]}"
+                f"[t={st.get('tick')} | {topic} | id={ident} | strat={strat} | sk={sk_n} | pol={pol.get('active_count', 0)}(rw={pol.get('rewrite_count', 0)}) | m={m_tag} | blk={diag.get('blocker', 'none')} | wm={wm} | c={st.get('causal_links', 0)}] P42: {thought[:160]}"
             )
             low_t = thought.lower()
             if any(k in low_t for k in ("programozó", "orvos", "újabb érzékszerv", "szeretném kérni", "építsd be", "szükségem lenne", "hiányolom")):
