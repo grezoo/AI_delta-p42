@@ -1363,11 +1363,6 @@ class SovereignBrain:
     def _clean_and_trim_thought(thought: str) -> str:
         t = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", thought or "")
         t = t.replace("\u202f", " ").replace("\xa0", " ").replace("**", "").replace("__", "").strip()
-        t = re.sub(
-            r"(?i)(?:\s*(?:Ha\s+érdekli|Szívesen\s+segítek|Szívesen\s+beszélget(?:ünk|hetünk)|Bármiben\s+segíthetek)[^.!?\n]*[.!?]?)+",
-            "",
-            t,
-        ).strip()
         if not t:
             return ""
         lines = t.splitlines()

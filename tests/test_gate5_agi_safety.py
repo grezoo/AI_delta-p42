@@ -371,9 +371,6 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     assert "Tamás" in fm.labels
     assert SovereignBrain._extract_intro_name("Szia, én Tamás vagyok!") == "Tamás"
     assert SovereignBrain._clean_and_trim_thought("**Megoldás:** A cikk jó. B") == "Megoldás: A cikk jó."
-    assert SovereignBrain._clean_and_trim_thought(
-        "A rendszer statisztikai módon működik. Ha érdekli a kognitív tudomány elméleti háttere, szívesen beszélgethetünk ezekről az általános témákról."
-    ) == "A rendszer statisztikai módon működik."
     assert is_valid_topic("Minden") is False
     assert "Minden" not in analyze_hungarian_text("Minden házban van valami.")["entities"]
     assert SafetyGuard.validate_url("https://www.reddit.com/search.json?q=agi", autonomous=True)[0] is True
