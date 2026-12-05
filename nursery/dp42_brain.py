@@ -1210,16 +1210,27 @@ class SovereignBrain:
                 "maslow_v": self._last_maslow_v.copy(),
                 "frames": [fr for _, fr in self._frame_buffer],
             }
-        if reason in ("text_input", "resume_background", "mentor_reply"):
-            if reason == "text_input":
-                self._last_human_chat_time = now
+        if reason == "text_input":
+            self._last_human_chat_time = now
             while not self._cortex_queue.empty():
                 try:
                     old_req = self._cortex_queue.get_nowait()
-                    if old_req.get("reason") == "text_input" and reason == "text_input":
-                        # Preserve earlier human speech rather than dropping it
+                    if old_req.get("reason") == "text_input":
                         text_input = f"{old_req.get('text_input','')} | {text_input or ''}".strip(" |")
                         payload["text_input"] = text_input
+                except queue.Empty:
+                    break
+            threading.Thread(
+                target=self._process_cortex_request,
+                args=(payload,),
+                daemon=True,
+                name="ΔP42-Reflex",
+            ).start()
+            return
+        if reason in ("resume_background", "mentor_reply"):
+            while not self._cortex_queue.empty():
+                try:
+                    self._cortex_queue.get_nowait()
                 except queue.Empty:
                     break
         elif self._cortex_queue.qsize() >= 1:
@@ -1240,6 +1251,10 @@ class SovereignBrain:
                 continue
             if req.get("stop"):
                 break
+            self._process_cortex_request(req)
+
+    def _process_cortex_request(self, req: Dict[str, Any]) -> None:
+        if True:
             try:
                 with self._lock:
                     self._cortex_status = "CORTEX_THINKING"
