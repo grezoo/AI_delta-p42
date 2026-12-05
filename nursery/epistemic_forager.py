@@ -134,8 +134,16 @@ class EpistemicWebForager:
 
     def _query_arxiv(self, q_enc: str) -> List[Dict[str, str]]:
         try:
-            is_cat = q_enc.startswith("cat:")
-            q_expr = q_enc if is_cat else f"all:{q_enc}"
+            clean_q = urllib.parse.unquote(q_enc).strip()
+            is_cat = clean_q.startswith("cat:")
+            words = re.findall(r"[a-zA-ZáéíóöőúüűÁÉÍÓÖŐÚÜŰ0-9\-]{3,}", clean_q)
+            q_tokens = [w.lower() for w in words if len(w) >= 4]
+            if is_cat:
+                q_expr = urllib.parse.quote(clean_q, safe=":")
+            elif len(words) >= 2:
+                q_expr = "+AND+".join(f"all:{urllib.parse.quote(w)}" for w in words[:4])
+            else:
+                q_expr = f"all:{q_enc}"
             sort_q = "&sortBy=submittedDate&sortOrder=descending" if is_cat else ""
             url = f"https://export.arxiv.org/api/query?search_query={q_expr}&max_results=3{sort_q}"
             xml_txt = self._safe_fetch_bytes(
@@ -151,6 +159,11 @@ class EpistemicWebForager:
                 summary = _sanitize_external_text((entry.findtext("atom:summary", "", ns) or "").replace("\n", " "), max_len=260)
                 if not title or not summary or "withdrawn" in summary.lower():
                     continue
+                if not is_cat and q_tokens:
+                    hay = f"{title} {summary}".lower()
+                    min_hits = min(2, len(q_tokens))
+                    if sum(1 for tok in q_tokens if tok[:5] in hay) < min_hits:
+                        continue
                 out.append({"title": title, "snippet": summary, "source": "arXiv-Science"})
                 if len(out) >= 2:
                     break
