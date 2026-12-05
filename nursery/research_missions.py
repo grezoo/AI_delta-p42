@@ -158,26 +158,48 @@ class ResearchMissionEngine:
         self.save()
         return m
 
-    def record_cortex_progress(self, thought: str) -> Optional[ResearchMission]:
-        clean = " ".join((thought or "").strip().split())[:260]
-        if not clean:
+    def record_cortex_progress(self, thought: str, skill_verified: bool = False) -> Optional[ResearchMission]:
+        clean = " ".join((thought or "").strip().split())[:420]
+        if len(clean) < 40:
             return None
+        low = clean.lower()
         with self._lock:
             m = self.get_active_mission()
             if m is None:
                 return None
-            m.steps_done += 1
             m.updated_ts = time.time()
             if m.phase == "RESEARCH":
-                m.findings.append(clean)
+                if len(clean) >= 45 and clean not in m.findings:
+                    m.findings.append(clean)
+                    m.steps_done += 1
                 if len(m.findings) >= 2:
                     m.phase = "COMPARE_SELF"
             elif m.phase == "COMPARE_SELF":
-                m.differences.append(clean)
-                m.phase = "RESOLVE_AND_BUILD"
+                contrast_cues = ("eltér", "különböz", "hiány", "szemben", "működés", "azonban", "viszont", "struktúr", "predikt", "memória", "képesség")
+                if len(clean) >= 60 and any(c in low for c in contrast_cues):
+                    m.differences.append(clean)
+                    m.steps_done += 1
+                    m.phase = "RESOLVE_AND_BUILD"
             elif m.phase == "RESOLVE_AND_BUILD":
-                m.solutions.append(clean)
-                m.phase = "COMPLETED"
+                if len(clean) >= 50 and clean not in m.solutions:
+                    m.solutions.append(clean)
+                    m.steps_done += 1
+                if (skill_verified or not m.skill_goal or len(m.solutions) >= 2) and len(m.solutions) >= 1:
+                    m.phase = "COMPLETED"
+        self.save()
+        return m
+
+    def mark_skill_verified(self, skill_goal: str) -> Optional[ResearchMission]:
+        """Advances an active RESOLVE_AND_BUILD mission once its target Python skill passes sandbox verification."""
+        with self._lock:
+            m = self.get_active_mission()
+            if m is None or m.phase != "RESOLVE_AND_BUILD":
+                return None
+            note = f"Készség igazolva és aktiválva: {skill_goal[:120]}"
+            if note not in m.solutions:
+                m.solutions.append(note)
+            m.phase = "COMPLETED"
+            m.updated_ts = time.time()
         self.save()
         return m
 

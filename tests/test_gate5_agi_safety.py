@@ -401,9 +401,13 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     brain.mission_engine.record_research_hit("[OpenAlex] Abiogenesis & adaptive predictive intelligence overview.")
     brain.mission_engine.record_research_hit("[arXiv] Evolution of predictive nervous systems.")
     assert brain.mission_engine.snapshot()["active_phase"] == "COMPARE_SELF"
-    brain.mission_engine.record_cortex_progress("Eltérés: ΔP-42 kevesebb prediktív visszacsatolást használ.")
+    # Fluff must NOT prematurely advance COMPARE_SELF
+    brain.mission_engine.record_cortex_progress("Megpróbálok összpontosítani a kutatásra.")
+    assert brain.mission_engine.snapshot()["active_phase"] == "COMPARE_SELF"
+    brain.mission_engine.record_cortex_progress("Eltérés: a biológiai agyhoz képest a ΔP-42 működése kevesebb prediktív visszacsatolást használ a hosszú távú tervezésben.")
     assert brain.mission_engine.snapshot()["active_phase"] == "RESOLVE_AND_BUILD"
-    brain.mission_engine.record_cortex_progress("SZABÁLY: Növeld a prediktív hiba-visszacsatolást.")
+    brain.mission_engine.record_cortex_progress("SZABÁLY: Növeld a prediktív hiba-visszacsatolást és építs mérőmodult a hosszú távú tervezéshez.")
+    brain.mission_engine.mark_skill_verified("Intelligencia mérő")
     assert brain.mission_engine.snapshot()["completed"] == 1
     assert brain.mission_engine.snapshot()["active_id"] == "human_behavior_and_thought_structure"
 

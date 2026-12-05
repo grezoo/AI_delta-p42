@@ -453,7 +453,7 @@ class SovereignBrain:
                         {"role": "system", "content": "Írj tiszta, biztonságos Python függvényt (`SKILL_META` + `def run(context: dict) -> dict`) kizárólag stdlib modulokkal."},
                         {"role": "user", "content": prompt[:1200]},
                     ],
-                    max_tokens=340 if not self._llm_uses_gpu else 720,
+                    max_tokens=220 if not self._llm_uses_gpu else 720,
                     temperature=0.2,
                 )
             return resp["choices"][0]["message"]["content"].strip()
@@ -589,6 +589,7 @@ class SovereignBrain:
             try:
                 res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None, force_synthesize=True)
                 if res.get("ok"):
+                    self.mission_engine.mark_skill_verified(goal)
                     self._publish_packet("SkillCortex", "PFC", f"Python eszköz aktív: {res.get('message') or res.get('skill_id')}", salience=0.78)
             except Exception as exc:
                 logger.warning(f"SkillCortex error: {exc}")
@@ -1005,6 +1006,7 @@ class SovereignBrain:
                     partner_disp = person_now
 
                 policy_line = self.self_policy.format_active(3)
+                active_m = None
                 if reason == "text_input":
                     social_unc = (
                         "[Társas bizonytalanság: még névtelen személy a kamerán]"
@@ -1098,6 +1100,32 @@ class SovereignBrain:
                                     salience=0.88,
                                     promote_semantic=True,
                                 )
+
+                    if not thought and reason != "text_input" and active_m is not None and active_m.phase in ("COMPARE_SELF", "RESOLVE_AND_BUILD") and self.dev_advisor_bridge.enable_external_apis:
+                        arch_stats = (
+                            f"43152 szinapszis, 50Hz mag, sem={self.semantic_store.count()}, "
+                            f"epi={self.episodic_store.count()}, causal={self.causal_planner.stats()['causal_links']}, "
+                            f"skills={list(self.skill_registry.skills.keys())}, blocker={self._last_evolution_blocker}"
+                        )
+                        adv_m = self.dev_advisor_bridge.ask(
+                            AdvisorRequest(
+                                purpose=AdvisorPurpose.LEARNING,
+                                topic=f"Alfeladat {active_m.phase}: {active_m.title[:60]}",
+                                question=(
+                                    f"Cél: {active_m.objective}\n"
+                                    f"Tudományos találatok: {' | '.join(active_m.findings[-2:])[:700]}\n"
+                                    f"Feltárt eltérések eddig: {' | '.join(active_m.differences[-2:])[:350]}\n"
+                                    f"ΔP-42 jelenlegi adatai: {arch_stats}\n"
+                                    "Válaszolj tömören, tárgyilagosan magyarul (2-4 befejezett mondat, Markdown ** nélkül), "
+                                    "konkrét összehasonlítással/eltéréssel, és ha RESOLVE_AND_BUILD fázis van, "
+                                    "adj a végére egyetlen `SZABÁLY: <konkrét szabály>` és/vagy `ESZKÖZ: <konkrét Python modul cél>` sort!"
+                                ),
+                            )
+                        )
+                        if adv_m.ok and adv_m.summary and adv_m.provider != "antigravity_bridge":
+                            cand_m = self._clean_and_trim_thought(adv_m.summary[:1000])
+                            if cand_m and not self._assess_thought_quality(cand_m, "", reason):
+                                thought = cand_m
 
                     if not thought:
                         gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
