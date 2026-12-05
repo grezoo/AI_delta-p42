@@ -330,6 +330,7 @@ class SovereignBrain:
         self._skill_thread: Optional[threading.Thread] = None
         self._face_rename_fn = face_rename_fn
         self._last_name_ask_ts: float = 0.0
+        self._last_auto_skill_ts: float = 0.0
 
         if self.enable_cortex:
             self._start_parallel_cortices()
@@ -450,11 +451,34 @@ class SovereignBrain:
         except Exception:
             return ""
 
+    def _pick_autonomous_skill_goal(self) -> str:
+        """Selects a concrete, non-duplicate Python tool goal from gaps, critiques, and GitHub/paper discoveries."""
+        existing = set(self.skill_registry.skills.keys())
+        curriculum = [
+            ("forras_kapcsolat_elemzo", "Forrás-kapcsolat és hivatkozási átfedés ellenőrző elemző"),
+            ("ellentmondas_es_logika_ellenorzo", "Állítási ellentmondás és logikai konzisztencia ellenőrző"),
+            ("fogalom_es_okozat_rendszerezo", "Fogalom-háló és ok-okozati súlyszámoló modul"),
+            ("tudomanyos_kivonat_sulyozo", "Tudományos tanulmány és GitHub kód-relevancia rangsoroló"),
+            ("memoria_minta_kivonolo", "Epizodikus és szemantikus memória minta-kiértékelő"),
+            ("hipotezis_tesztelo_szamolo", "Több-lépéses hipotézis-konfidencia és disszonancia mérő"),
+        ]
+        for sid, desc in curriculum:
+            if sid not in existing:
+                return desc
+        with self._lock:
+            forg = self._foraging_summary
+            crit = self.self_critique.last_critique
+        seeds = [w for w in extract_concepts(f"{forg} {crit}") if len(w) >= 5][:3]
+        if seeds:
+            return f"Önálló elemző eszköz: {' '.join(seeds)}"
+        return f"Adaptív önellenőrző metrika #{len(existing) + 1}"
+
     def synthesize_or_run_skill(
         self,
         goal: str,
         candidate_code: Optional[str] = None,
         skill_id: Optional[str] = None,
+        force_synthesize: bool = False,
     ) -> Dict[str, Any]:
         """Autonomously synthesizes, sandbox-tests, registers, or runs a verified Python skill."""
         if self.amygdala_gate.is_blocked():
@@ -464,7 +488,7 @@ class SovereignBrain:
             self.amygdala_gate.trip(dlp)
             return {"ok": False, "error": dlp}
 
-        matched = self.skill_registry.match_skills(goal, top_k=1) if candidate_code is None else []
+        matched = self.skill_registry.match_skills(goal, top_k=1) if (candidate_code is None and not force_synthesize) else []
         if matched:
             res = self.skill_registry.invoke(matched[0].skill_id, {"query": goal, "topic": self._active_topic})
             vec = embed_48d(goal)
@@ -539,7 +563,7 @@ class SovereignBrain:
                 break
             goal, code_opt = item
             try:
-                res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None)
+                res = self.synthesize_or_run_skill(goal, candidate_code=code_opt or None, force_synthesize=True)
                 if res.get("ok"):
                     self._publish_packet("SkillCortex", "PFC", f"Python eszköz aktív: {res.get('message') or res.get('skill_id')}", salience=0.78)
             except Exception as exc:
@@ -1073,7 +1097,7 @@ class SovereignBrain:
                     t_vec = embed_48d(thought)
                     self.concept_graph.observe(thought, valence=0.05)
                     self.causal_planner.observe_text(thought, topic=self._active_topic)
-                    crit_txt = self.self_critique.evaluate(thought, epistemic_summary=forg, visual_percept=vis)
+                    crit_txt = self.self_critique.evaluate(thought, epistemic_summary=f"{forg} {hybrid_str}".strip(), visual_percept=vis)
                     with self._lock:
                         self._latest_thought = thought
                         self._thought_cloud_vec = t_vec
@@ -1124,8 +1148,18 @@ class SovereignBrain:
                         self.identity_tracker.record_reflection(pivoted=mut is not None)
 
                     m_tool = re.search(r"ESZK[ÖO]Z\s*:\s*(.+)", thought, re.IGNORECASE)
-                    if m_tool or self.working_memory.foreground.active_strategy_id == "skill_synthesis":
-                        tool_goal = (m_tool.group(1).strip() if m_tool else self._active_topic)[:100]
+                    now_sk = time.perf_counter()
+                    auto_skill_due = (
+                        reason != "text_input"
+                        and (now_sk - self._last_auto_skill_ts) >= 75.0
+                        and (now_sk - self._last_human_chat_time) >= 20.0
+                        and self._skill_queue.empty()
+                        and len(self.skill_registry.skills) < 12
+                    )
+                    if m_tool or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
+                        tool_goal = (m_tool.group(1).strip() if m_tool else self._pick_autonomous_skill_goal())[:100]
+                        if auto_skill_due:
+                            self._last_auto_skill_ts = now_sk
                         if self._skill_thread and self._skill_thread.is_alive():
                             try:
                                 self._skill_queue.put_nowait((tool_goal, ""))
@@ -1248,7 +1282,7 @@ class SovereignBrain:
             return "english_drift"
         if reason == "text_input" and any(p in t.lower() for p in ("még nem értek el bármilyen következtetést", "első képkockát elemzem")):
             return "off_topic_refusal"
-        if any(p in t.lower() for p in ("nem egy önálló", "a fenti szöveg")):
+        if any(p in t.lower() for p in ("nem egy önálló", "nem vagyok egy önálló", "nem vagyok önálló", "a fenti szöveg")):
             return "off_topic_refusal"
         if t and t[-1] not in ".!?»\")":
             return "incomplete_sentence"

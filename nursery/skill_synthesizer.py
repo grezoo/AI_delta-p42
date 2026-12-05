@@ -124,8 +124,9 @@ def run(context: dict) -> dict:
                     error_context=error_feedback,
                     purpose="skill_review",
                 )
-                if resp and getattr(resp, "code_suggestion", ""):
-                    code = self._extract_python_block(resp.code_suggestion)
+                raw_adv = getattr(resp, "code_suggestion", "") or getattr(resp, "summary", "") if resp else ""
+                if raw_adv:
+                    code = self._extract_python_block(raw_adv)
                     if "def run" in code:
                         return code
             except Exception:

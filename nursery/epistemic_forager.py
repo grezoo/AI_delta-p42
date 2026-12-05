@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections import deque
 import concurrent.futures
 import json
@@ -57,16 +58,16 @@ class EpistemicWebForager:
         self._seen_sensory: Deque[str] = deque(maxlen=40)
         self._cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
         self._lock = threading.RLock()
-        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=8, thread_name_prefix="ΔP42-Forage")
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=10, thread_name_prefix="ΔP42-Forage")
         self._bored_cycle: int = 0
         self.mentor_twitter: str = "scandallusia"
         self._agi_topics: Tuple[str, ...] = (
-            "Mesterséges általános intelligencia",
+            "autonomous self-improving agent python",
+            "metacognition neural architecture",
             "Szuperintelligencia",
-            "Önfejlesztő mesterséges intelligencia",
+            "neuro-symbolic reasoning python",
             "Kognitív architektúra",
-            "Metakogníció",
-            "Megerősítéses tanulás",
+            "sparse coding hebbian plasticity",
             "Artificial general intelligence",
             "Recursive self-improvement",
         )
@@ -145,6 +146,85 @@ class EpistemicWebForager:
                 summary = _sanitize_external_text((entry.findtext("atom:summary", "", ns) or "").replace("\n", " "), max_len=260)
                 if title and summary:
                     out.append({"title": title, "snippet": summary, "source": "arXiv-Science"})
+            return out
+        except Exception:
+            return []
+
+    def _query_github(self, q_enc: str) -> List[Dict[str, str]]:
+        """Searches public GitHub repositories & reads concise README/code overview."""
+        try:
+            url = f"https://api.github.com/search/repositories?q={q_enc}&sort=stars&order=desc&per_page=2"
+            data = self._get_json(url, autonomous=True)
+            out: List[Dict[str, str]] = []
+            for repo in (data.get("items") or [])[:2]:
+                full_name = _sanitize_external_text(str(repo.get("full_name", "")), max_len=80)
+                desc = _sanitize_external_text(str(repo.get("description", "") or ""), max_len=160)
+                lang = _sanitize_external_text(str(repo.get("language", "") or "Code"), max_len=24)
+                stars = int(repo.get("stargazers_count") or 0)
+                readme_snip = ""
+                if full_name and "/" in full_name and len(out) == 0:
+                    try:
+                        rm = self._get_json(f"https://api.github.com/repos/{full_name}/readme", autonomous=True)
+                        b64 = rm.get("content", "")
+                        if b64:
+                            raw_md = base64.b64decode(b64.encode("ascii"), validate=False).decode("utf-8", errors="ignore")
+                            raw_md = re.sub(r"[#*`\[\]()>]+", " ", raw_md)
+                            readme_snip = _sanitize_external_text(raw_md, max_len=180)
+                    except Exception:
+                        pass
+                if full_name:
+                    snip = f"[{lang}, {stars}★] {desc}" + (f" | README: {readme_snip}" if readme_snip else "")
+                    out.append({"title": f"GitHub: {full_name}", "snippet": snip[:320], "source": "GitHub"})
+            return out
+        except Exception:
+            return []
+
+    def _query_openalex(self, q_enc: str) -> List[Dict[str, str]]:
+        """Queries OpenAlex scholarly works & reconstructs abstract from inverted index."""
+        try:
+            url = (
+                f"https://api.openalex.org/works?search={q_enc}&per_page=2"
+                "&select=title,publication_year,cited_by_count,abstract_inverted_index"
+            )
+            data = self._get_json(url, autonomous=True)
+            out: List[Dict[str, str]] = []
+            for w in (data.get("results") or [])[:2]:
+                title = _sanitize_external_text(str(w.get("title", "") or ""), max_len=120)
+                yr = w.get("publication_year", "?")
+                cites = int(w.get("cited_by_count") or 0)
+                inv = w.get("abstract_inverted_index") or {}
+                abs_txt = ""
+                if isinstance(inv, dict) and inv:
+                    pos_words: List[Tuple[int, str]] = []
+                    for word, positions in inv.items():
+                        for pos in (positions or [])[:4]:
+                            pos_words.append((int(pos), str(word)))
+                    pos_words.sort(key=lambda x: x[0])
+                    abs_txt = _sanitize_external_text(" ".join(wd for _, wd in pos_words[:45]), max_len=240)
+                if title:
+                    snip = f"({yr}, {cites} idézet) {abs_txt or 'Tudományos tanulmány az OpenAlex indexből.'}"
+                    out.append({"title": title, "snippet": snip[:300], "source": "OpenAlex-Science"})
+            return out
+        except Exception:
+            return []
+
+    def _query_huggingface_papers(self, clean_q: str) -> List[Dict[str, str]]:
+        """Fetches recent AI/ML research papers from HuggingFace Papers matching query keywords."""
+        try:
+            data = self._get_json("https://huggingface.co/api/daily_papers?limit=15", autonomous=True)
+            if not isinstance(data, list):
+                return []
+            q_words = [w for w in re.findall(r"[a-z0-9]{3,}", clean_q.lower()) if w not in {"the", "and", "for"}]
+            out: List[Dict[str, str]] = []
+            for item in data:
+                paper = item.get("paper", item) if isinstance(item, dict) else {}
+                title = _sanitize_external_text(str(paper.get("title", "")), max_len=110)
+                summ = _sanitize_external_text(str(paper.get("summary", "")), max_len=220)
+                hay = f"{title} {summ}".lower()
+                if title and (not q_words or any(w in hay for w in q_words)):
+                    out.append({"title": title, "snippet": summ or title, "source": "HuggingFace-Papers"})
+                if len(out) >= 1:
+                    break
             return out
         except Exception:
             return []
@@ -284,12 +364,15 @@ class EpistemicWebForager:
         q_enc = urllib.parse.quote(clean_q)
         results: List[Dict[str, str]] = []
         futs = [
+            self._pool.submit(self._query_github, q_enc),
+            self._pool.submit(self._query_openalex, q_enc),
+            self._pool.submit(self._query_arxiv, q_enc),
+            self._pool.submit(self._query_huggingface_papers, clean_q),
             self._pool.submit(self._query_wiki, "hu", q_enc),
             self._pool.submit(self._query_ddg, q_enc),
             self._pool.submit(self._query_youtube, q_enc),
             self._pool.submit(self._query_reddit, q_enc),
             self._pool.submit(self._query_twitter, clean_q),
-            self._pool.submit(self._query_arxiv, q_enc),
             self._pool.submit(self._query_wiki, "en", q_enc),
         ]
         done, _ = concurrent.futures.wait(futs, timeout=self.timeout_s + 0.5)
@@ -302,8 +385,8 @@ class EpistemicWebForager:
 
         if results:
             with self._lock:
-                self._cache[clean_q.lower()] = (now, results[:6])
-        return results[:6]
+                self._cache[clean_q.lower()] = (now, results[:8])
+        return results[:8]
 
     def browse_trending_when_bored(self, sensory_hints: Optional[List[str]] = None) -> List[Dict[str, str]]:
         """Priority 1: novel sensory stimuli; Priority 2: AGI & Superintelligence."""
@@ -344,8 +427,10 @@ class EpistemicWebForager:
     def assess_source_credibility(source: str, url: str = "") -> str:
         """P42 self-evolution module: report exact source and reliability level."""
         src_low = (source or "").lower()
-        if "arxiv" in src_low:
-            level = "magas (tudományos preprint)"
+        if "arxiv" in src_low or "openalex" in src_low or "semanticscholar" in src_low or "pubmed" in src_low:
+            level = "magas (tudományos adatbázis / preprint)"
+        elif "github" in src_low or "huggingface" in src_low or "pypi" in src_low:
+            level = "magas (nyílt forráskód / AI repó)"
         elif "wiki" in src_low:
             level = "közepes-magas (enciklopédia)"
         elif "youtube" in src_low or "x/@" in src_low or "twitter" in src_low or "reddit" in src_low:

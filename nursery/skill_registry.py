@@ -157,7 +157,8 @@ class SkillRegistry:
 
     def match_skills(self, query_text: str, top_k: int = 3) -> List[SkillRecord]:
         q_low = (query_text or "").lower()
-        q_tokens = {w for w in q_low.replace("_", " ").split() if len(w) >= 3}
+        stop = {"egy", "azt", "ezt", "hogy", "agi", "kód", "modul", "eszköz", "python", "elemző"}
+        q_tokens = {w for w in q_low.replace("_", " ").split() if len(w) >= 4 and w not in stop}
         scored: List[Tuple[SkillRecord, int]] = []
         with self._lock:
             for rec in self.skills.values():
@@ -168,10 +169,10 @@ class SkillRegistry:
                     score += 5
                 for trig in rec.triggers:
                     if trig in q_low:
-                        score += 3
+                        score += 4
                 hay = f"{rec.name} {rec.description}".lower()
                 score += sum(1 for tok in q_tokens if tok in hay)
-                if score > 0:
+                if score >= 3:
                     scored.append((rec, score))
         scored.sort(key=lambda x: (x[1], x[0].success_count), reverse=True)
         return [item[0] for item in scored[: max(1, top_k)]]

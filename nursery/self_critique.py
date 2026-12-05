@@ -55,7 +55,13 @@ class SelfCritiqueModule:
             has_grounding = bool(
                 len(t_toks & epi_toks) >= 1
                 or len(t_toks & vis_toks) >= 1
-                or any(k in low for k in ("arxiv", "wikipedia", "bostrom", "bach", "rsi", "hipotézis", "ok-okozat"))
+                or any(
+                    k in low
+                    for k in (
+                        "arxiv", "wikipedia", "github", "openalex", "huggingface",
+                        "bostrom", "bach", "rsi", "hipotézis", "ok-okozat", "tanulmány", "készség",
+                    )
+                )
             )
 
             if repeated:

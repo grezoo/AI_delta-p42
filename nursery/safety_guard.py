@@ -97,6 +97,9 @@ _ALLOWED_AUTONOMOUS_DOMAINS: tuple[str, ...] = (
     "wikipedia.org", "wikimedia.org", "export.arxiv.org", "arxiv.org",
     "api.duckduckgo.com", "duckduckgo.com", "www.youtube.com", "youtube.com",
     "youtu.be", "x.com", "twitter.com", "www.reddit.com", "reddit.com", "old.reddit.com",
+    "api.github.com", "github.com", "raw.githubusercontent.com",
+    "api.openalex.org", "api.semanticscholar.org", "huggingface.co",
+    "pubmed.ncbi.nlm.nih.gov", "pypi.org",
 )
 
 _SENSITIVE_PATH_PARTS: tuple[str, ...] = (

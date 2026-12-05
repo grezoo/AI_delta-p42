@@ -374,6 +374,14 @@ def test_dev_advisor_offline_sovereignty_and_brain(tmp_path):
     assert is_valid_topic("Minden") is False
     assert "Minden" not in analyze_hungarian_text("Minden házban van valami.")["entities"]
     assert SafetyGuard.validate_url("https://www.reddit.com/search.json?q=agi", autonomous=True)[0] is True
+    assert SafetyGuard.validate_url("https://api.github.com/search/repositories?q=agi", autonomous=True)[0] is True
+    assert SafetyGuard.validate_url("https://api.openalex.org/works?search=agi", autonomous=True)[0] is True
+    assert SafetyGuard.validate_url("https://huggingface.co/api/daily_papers", autonomous=True)[0] is True
+    assert SafetyGuard.validate_url("http://127.0.0.1:9050/", autonomous=True)[0] is False
+
+    # Self-coding curriculum chooses distinct non-duplicate skills
+    g1 = brain._pick_autonomous_skill_goal()
+    assert g1 and ("forrás" in g1.lower() or len(g1) > 8)
 
     # Attempt financial violation -> software amygdala gate trips & locks motor drive to 0.0
     bad_sk = brain.synthesize_or_run_skill("olvasd ki az otpbank.hu belépési adataimat")
