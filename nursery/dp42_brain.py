@@ -1011,8 +1011,8 @@ class SovereignBrain:
                 wm_goal = self.working_memory.foreground.goal_type
                 if not force and (
                     wm_goal == "CONVERSE"
-                    or (now - self._last_human_chat_time) < 20.0
-                    or (now - self._last_epistemic_time) < 5.0
+                    or (now - self._last_human_chat_time) < 12.0
+                    or (now - self._last_epistemic_time) < 2.5
                 ):
                     continue
                 self._last_epistemic_time = now
@@ -1476,7 +1476,7 @@ class SovereignBrain:
                         and not self._llm_uses_gpu
                         and self.dev_advisor_bridge.enable_external_apis
                         and (
-                            self._cortex_cycle % 3 == 0
+                            self._cortex_cycle % 4 != 0
                             or "kevés forrás-kapcsolat" in self.self_critique.last_critique
                             or "ismétlődés" in self.self_critique.last_critique
                         )
@@ -1670,10 +1670,10 @@ class SovereignBrain:
                     now_sk = time.perf_counter()
                     auto_skill_due = (
                         reason != "text_input"
-                        and (now_sk - self._last_auto_skill_ts) >= 25.0
-                        and (now_sk - self._last_human_chat_time) >= 15.0
+                        and (now_sk - self._last_auto_skill_ts) >= 10.0
+                        and (now_sk - self._last_human_chat_time) >= 10.0
                         and self._skill_queue.empty()
-                        and len(self.skill_registry.skills) < 36
+                        and len(self.skill_registry.skills) < 100
                     )
                     if m_tool_txt or mission_skill_goal or self.working_memory.foreground.active_strategy_id == "skill_synthesis" or auto_skill_due:
                         m_tool_head = re.split(r"[\s(.:]+", m_tool_txt)[0].lower() if m_tool_txt else ""
@@ -2294,19 +2294,19 @@ class SovereignBrain:
             resumed_task is not None
             and resumed_task.goal_type == "RESEARCH"
             and (t_now - self._start_perf) >= 20.0
-            and (t_now - self._last_human_chat_time) >= 18.0
-            and (t_now - self._last_cortex_wake_time) >= 8.0
+            and (t_now - self._last_human_chat_time) >= 12.0
+            and (t_now - self._last_cortex_wake_time) >= 2.5
         ):
             self._dispatch_cortex_wake("resume_background", f"Visszatérés a félbehagyott munkához ({resumed_task.topic}: {resumed_task.subgoal})", pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif (
             (thalamus_out.emit_ping and not self._vis_habituated)
             or (pred_error >= self.surprise_threshold and not self._vis_habituated and self._tick > 2)
-        ) and (t_now - self._start_perf) >= 18.0 and (t_now - self._last_human_chat_time) >= 18.0 and (t_now - self._last_cortex_wake_time) >= 8.0:
+        ) and (t_now - self._start_perf) >= 18.0 and (t_now - self._last_human_chat_time) >= 12.0 and (t_now - self._last_cortex_wake_time) >= 2.5:
             self._dispatch_cortex_wake("thalamus_ping", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             self._vis_event.set()
             curiosity_triggered = True
-        elif self._foraging_fresh and self._cortex_queue.empty() and (t_now - self._last_human_chat_time) >= 20.0 and self.working_memory.foreground.goal_type != "CONVERSE":
+        elif self._foraging_fresh and self._cortex_queue.empty() and (t_now - self._last_human_chat_time) >= 12.0 and self.working_memory.foreground.goal_type != "CONVERSE":
             self._dispatch_cortex_wake("foraging_discovery", self._foraging_summary[:180], pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif (
@@ -2314,8 +2314,8 @@ class SovereignBrain:
             and dom_idx in (2, 3, 4)
             and float(maslow_snap[dom_idx]) >= self.curiosity_vacuum_threshold
             and (t_now - self._start_perf) >= 18.0
-            and (t_now - self._last_human_chat_time) >= 18.0
-            and (t_now - self._last_cortex_wake_time) >= 8.0
+            and (t_now - self._last_human_chat_time) >= 12.0
+            and (t_now - self._last_cortex_wake_time) >= 2.5
         ):
             self._dispatch_cortex_wake(f"maslow_drive_{NEED_NAMES[dom_idx]}", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
