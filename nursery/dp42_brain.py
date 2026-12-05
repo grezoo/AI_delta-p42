@@ -1480,10 +1480,9 @@ class SovereignBrain:
                     if (
                         not thought
                         and reason not in ("text_input", "mentor_reply")
-                        and not self._llm_uses_gpu
                         and self.dev_advisor_bridge.enable_external_apis
                         and (
-                            self._cortex_cycle % 4 != 0
+                            (self._cortex_cycle % 2 == 0 if self._llm_uses_gpu else self._cortex_cycle % 4 != 0)
                             or "kevés forrás-kapcsolat" in self.self_critique.last_critique
                             or "ismétlődés" in self.self_critique.last_critique
                         )
@@ -1511,12 +1510,13 @@ class SovereignBrain:
                                 thought_source = f"advisor_{adv_fast.provider}"
 
                     if not thought:
+                        no_think_suffix = "\n/no_think" if (self._gguf_path and "qwen3" in self._gguf_path.name.lower()) else ""
                         gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
-                            520 if is_complex else (130 if reason == "text_input" else 85)
+                            520 if is_complex else (160 if reason == "text_input" else 110)
                         )
                         with self._llm_lock_ctx(high_priority=(reason == "text_input")):
                             resp = self._llm.create_chat_completion(
-                                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": usr_msg}],
+                                messages=[{"role": "system", "content": sys_msg + no_think_suffix}, {"role": "user", "content": usr_msg}],
                                 max_tokens=gen_tokens,
                                 temperature=0.22 if is_complex else min(0.68, temp_t),
                                 repeat_penalty=1.18,
@@ -1806,7 +1806,8 @@ class SovereignBrain:
 
     @staticmethod
     def _clean_and_trim_thought(thought: str) -> str:
-        t = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", thought or "")
+        t = re.sub(r"<think>[\s\S]*?(?:</think>|$)", "", thought or "", flags=re.IGNORECASE)
+        t = re.sub(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]+", "", t)
         t = t.replace("\u202f", " ").replace("\xa0", " ").replace("**", "").replace("__", "").strip()
         if not t:
             return ""
