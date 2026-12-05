@@ -1248,6 +1248,8 @@ class SovereignBrain:
             return "english_drift"
         if reason == "text_input" and any(p in t.lower() for p in ("még nem értek el bármilyen következtetést", "első képkockát elemzem")):
             return "off_topic_refusal"
+        if any(p in t.lower() for p in ("nem egy önálló", "a fenti szöveg")):
+            return "off_topic_refusal"
         if t and t[-1] not in ".!?»\")":
             return "incomplete_sentence"
         return None
@@ -1592,7 +1594,7 @@ class SovereignBrain:
         resumed_task = None
         if self._tick % 15 == 0:
             resumed_task = self.working_memory.maybe_resume_background(t_now)
-            if resumed_task is not None and is_valid_topic(resumed_task.topic):
+            if resumed_task is not None and resumed_task.goal_type == "RESEARCH" and is_valid_topic(resumed_task.topic):
                 with self._lock:
                     self._active_topic = resumed_task.topic
             # Global Neuronal Workspace ignition from CRC-verified CDC ring buffer
@@ -1677,7 +1679,13 @@ class SovereignBrain:
         if frame.text_input:
             self._dispatch_cortex_wake("text_input", frame.text_input, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
-        elif resumed_task is not None:
+        elif (
+            resumed_task is not None
+            and resumed_task.goal_type == "RESEARCH"
+            and (t_now - self._start_perf) >= 20.0
+            and (t_now - self._last_human_chat_time) >= 18.0
+            and (t_now - self._last_cortex_wake_time) >= 22.0
+        ):
             self._dispatch_cortex_wake("resume_background", f"Visszatérés a félbehagyott munkához ({resumed_task.topic}: {resumed_task.subgoal})", pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
         elif (

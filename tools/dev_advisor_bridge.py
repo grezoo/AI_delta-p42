@@ -132,19 +132,22 @@ class GeminiAdvisor:
     def is_available(self) -> bool:
         return bool(KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY")))
 
-    def ask(self, prompt: str, timeout_s: float = 12.0) -> AdvisorResponse:
+    def ask(self, prompt: str, timeout_s: float = 18.0) -> AdvisorResponse:
         key = KeyResolver.resolve(("GEMINI_API_KEY", "GOOGLE_API_KEY"))
         if not key:
             return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
         last_err = ""
         for mdl in (self.model, "gemini-3.5-flash-lite", "gemini-flash-latest"):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
+            gen_cfg: Dict[str, Any] = {"maxOutputTokens": 2048, "temperature": 0.2}
+            if "3.5" in mdl or "2.5" in mdl:
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 512}
             try:
                 data = _post_json(
                     url,
                     {
                         "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"maxOutputTokens": 4096, "temperature": 0.2},
+                        "generationConfig": gen_cfg,
                     },
                     headers={"x-goog-api-key": key},
                     timeout_s=timeout_s,
@@ -172,7 +175,7 @@ class GroqAdvisor:
         if not key:
             return AdvisorResponse(ok=False, provider=self.name, purpose="learning", summary="", error="no_api_key")
         last_err = ""
-        for mdl in (self.model, "llama-3.3-70b-versatile", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
+        for mdl in (self.model, "qwen/qwen3.8-27b", "openai/gpt-oss-20b"):
             try:
                 data = _post_json(
                     "https://api.groq.com/openai/v1/chat/completions",
