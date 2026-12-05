@@ -440,6 +440,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "evolution_diagnostics": {
                         "blocker": getattr(brain, "_last_evolution_blocker", "none"),
                         "last_skill_attempt": getattr(brain, "_last_skill_attempt", ""),
+                        "inference_trace": getattr(brain, "_last_inference_trace", {}),
                     },
                     "safety_blocked": brain.amygdala_gate.is_blocked() if hasattr(brain, "amygdala_gate") else False,
                     "hybrid_memory": {

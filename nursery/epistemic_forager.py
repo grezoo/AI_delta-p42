@@ -184,13 +184,19 @@ class EpistemicWebForager:
     def _query_openalex(self, q_enc: str) -> List[Dict[str, str]]:
         """Queries OpenAlex scholarly works & reconstructs abstract from inverted index."""
         try:
+            clean_q = urllib.parse.unquote(q_enc)
+            q_tokens = [
+                w for w in re.findall(r"[a-zA-ZáéíóöőúüűÁÉÍÓÖŐÚÜŰ0-9]{4,}", clean_q.lower())
+                if w not in {"video", "videó", "kutatas", "kutatás", "elmelet", "elmélet", "elemzes", "elemzés"}
+            ]
             url = (
-                f"https://api.openalex.org/works?search={q_enc}&per_page=2"
+                f"https://api.openalex.org/works?search={q_enc}&per_page=3"
+                "&filter=has_abstract:true"
                 "&select=title,publication_year,cited_by_count,abstract_inverted_index"
             )
             data = self._get_json(url, autonomous=True)
             out: List[Dict[str, str]] = []
-            for w in (data.get("results") or [])[:2]:
+            for w in (data.get("results") or [])[:3]:
                 title = _sanitize_external_text(str(w.get("title", "") or ""), max_len=120)
                 yr = w.get("publication_year", "?")
                 cites = int(w.get("cited_by_count") or 0)
@@ -203,9 +209,14 @@ class EpistemicWebForager:
                             pos_words.append((int(pos), str(word)))
                     pos_words.sort(key=lambda x: x[0])
                     abs_txt = _sanitize_external_text(" ".join(wd for _, wd in pos_words[:45]), max_len=240)
+                hay = f"{title} {abs_txt}".lower()
+                if q_tokens and not any(tok[:5] in hay for tok in q_tokens):
+                    continue
                 if title:
                     snip = f"({yr}, {cites} idézet) {abs_txt or 'Tudományos tanulmány az OpenAlex indexből.'}"
                     out.append({"title": title, "snippet": snip[:300], "source": "OpenAlex-Science"})
+                if len(out) >= 2:
+                    break
             return out
         except Exception:
             return []

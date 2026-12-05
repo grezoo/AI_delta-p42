@@ -222,6 +222,7 @@ class SovereignBrain:
         )
         self.dev_advisor_bridge = DevAdvisorBridge(
             enable_external_apis=enable_external_advisors,
+            max_calls_per_hour=60,
             cache_path=eff_advisor_cache,
             bridge_log=eff_bridge_log,
         )
@@ -337,6 +338,7 @@ class SovereignBrain:
         self._last_auto_skill_ts: float = time.perf_counter()
         self._last_evolution_blocker: str = "none"
         self._last_skill_attempt: str = ""
+        self._last_inference_trace: Dict[str, Any] = {}
         self._last_blocker_escalated_at: float = 0.0
         self._llm_mutex = threading.RLock()
 
@@ -462,7 +464,10 @@ class SovereignBrain:
             return ""
 
     def _pick_autonomous_skill_goal(self) -> str:
-        """Synthesizes a novel Python tool goal purely from live gaps, critiques, blockers, and discoveries (no canned list)."""
+        """Synthesizes a novel Python tool goal purely from live missions, gaps, critiques, blockers, and discoveries."""
+        active_m = self.mission_engine.get_active_mission()
+        if active_m is not None and active_m.phase in ("COMPARE_SELF", "RESOLVE_AND_BUILD") and active_m.skill_goal:
+            return active_m.skill_goal[:100]
         existing_blob = " ".join(
             f"{k} {v.name} {v.description}" for k, v in self.skill_registry.skills.items()
         ).lower()
@@ -768,10 +773,13 @@ class SovereignBrain:
                     and not rec_p.startswith(("Személy#", "Új Személy", "Ismeretlen"))
                 ):
                     sensory_hints.append(rec_p.split(" (")[0])
-                if not vis_hab and vis_p:
+                active_bg_m = self.mission_engine.get_active_mission()
+                if active_bg_m is not None and active_bg_m.search_queries:
+                    sensory_hints.append(active_bg_m.search_queries[active_bg_m.steps_done % len(active_bg_m.search_queries)])
+                elif not vis_hab and vis_p:
                     concrete = [
                         c for c in extract_concepts(vis_p)
-                        if len(c) >= 5 and c not in skip_w and c not in sensory_hints
+                        if len(c) >= 5 and c not in skip_w and c not in sensory_hints and is_valid_topic(c)
                     ]
                     if len(concrete) >= 2:
                         sensory_hints.append(f"{concrete[0]} {concrete[1]}")
@@ -1094,6 +1102,7 @@ class SovereignBrain:
                     usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or 'Elemezd a saját hibajelzéseidet, az olvasmányokat, és dönts: mit kutass, milyen saját Python eszközt vagy szabályt írj magadnak!'}"
 
                 thought = ""
+                thought_source = "local_gguf"
                 if self._llm is not None:
                     use_external_puzzle = bool(
                         is_complex
@@ -1116,6 +1125,7 @@ class SovereignBrain:
                             cand_adv = self._clean_and_trim_thought(adv.summary[:1600])
                             if cand_adv and not self._assess_thought_quality(cand_adv, text_in, reason):
                                 thought = cand_adv
+                                thought_source = f"advisor_{adv.provider}"
                                 self.hybrid_memory.record_experience(
                                     source=f"advisor_{adv.provider}",
                                     topic=self._active_topic,
@@ -1155,6 +1165,7 @@ class SovereignBrain:
                             cand_m = self._clean_and_trim_thought(adv_m.summary[:1000])
                             if cand_m and not self._assess_thought_quality(cand_m, "", reason):
                                 thought = cand_m
+                                thought_source = f"advisor_{adv_m.provider}"
 
                     if not thought:
                         gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
@@ -1202,6 +1213,16 @@ class SovereignBrain:
                     self.causal_planner.observe_text(thought, topic=self._active_topic)
                     crit_txt = self.self_critique.evaluate(thought, epistemic_summary=f"{forg} {hybrid_str}".strip(), visual_percept=vis)
                     with self._lock:
+                        self._last_inference_trace = {
+                            "tick": self._tick,
+                            "reason": reason,
+                            "source": thought_source,
+                            "input_preview": (text_in or mission_prompt or self._active_topic)[:120],
+                            "epistemic_context": (self._latest_epistemic_query or "")[:80],
+                            "mission": f"{active_m.mission_id}:{active_m.phase}" if active_m else "none",
+                            "critique": crit_txt[:100],
+                            "thought_preview": thought[:160],
+                        }
                         self._latest_thought = thought
                         self._thought_cloud_vec = t_vec
                         self._thought_cloud_strength = 1.0

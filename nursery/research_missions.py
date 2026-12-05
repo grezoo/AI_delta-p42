@@ -199,7 +199,9 @@ class ResearchMissionEngine:
                 return None
             m.updated_ts = time.time()
             if m.phase == "RESEARCH":
-                if len(clean) >= 45 and clean not in m.findings:
+                # Prefer grounded external search findings; allow cortex note only after external hits or with domain match
+                m_kw = [w for w in re.findall(r"[a-zA-ZáéíóöőúüűÁÉÍÓÖŐÚÜŰ0-9]{5,}", f"{m.title} {' '.join(m.search_queries)}".lower())]
+                if len(m.findings) >= 1 and len(clean) >= 60 and clean not in m.findings and any(k[:5] in low for k in m_kw):
                     m.findings.append(clean)
                     m.steps_done += 1
                 if len(m.findings) >= 2:

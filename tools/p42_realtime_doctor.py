@@ -36,10 +36,16 @@ def count_requests() -> int:
 def main() -> None:
     initial_count = count_requests()
     try:
-        last_thought = get_state().get("latest_thought", "")
+        init_st = get_state()
+        last_thought = init_st.get("latest_thought", "")
+        last_query = init_st.get("epistemic_query", "")
+        last_skill_msg = (init_st.get("evolution_diagnostics") or {}).get("last_skill_attempt", "")
+        last_rw = int((init_st.get("self_policy") or {}).get("rewrite_count") or 0)
     except Exception:
         last_thought = ""
-    last_nudge = 0.0
+        last_query = ""
+        last_skill_msg = ""
+        last_rw = 0
     print(f"REALTIME_DOCTOR: watching every 2s (existing FEJLESZTÉS count={initial_count})")
 
     while True:
@@ -57,6 +63,23 @@ def main() -> None:
             print(f"STATE_WAIT: {exc}")
             continue
 
+        diag = st.get("evolution_diagnostics") or {}
+        eq = st.get("epistemic_query", "")
+        if eq and eq != last_query:
+            last_query = eq
+            print(f"[SEARCH t={st.get('tick')}] {eq[:75]} -> {(st.get('epistemic_summary') or '')[:140]}")
+
+        sk_msg = diag.get("last_skill_attempt", "")
+        if sk_msg and sk_msg != last_skill_msg:
+            last_skill_msg = sk_msg
+            print(f"[SKILL t={st.get('tick')} total={(st.get('skills') or {}).get('active_skills', 0)}] {sk_msg}")
+
+        pol = st.get("self_policy") or {}
+        rw_cur = int(pol.get("rewrite_count") or 0)
+        if rw_cur != last_rw:
+            last_rw = rw_cur
+            print(f"[POLICY t={st.get('tick')} rw={rw_cur}] {pol.get('last_rewrite_reason', '')} | active={pol.get('rules', [])}")
+
         thought = st.get("latest_thought", "")
         if thought and thought != last_thought:
             last_thought = thought
@@ -65,15 +88,15 @@ def main() -> None:
             ident = (st.get("identity") or {}).get("stage") or "BOLCSODE"
             sk_n = (st.get("skills") or {}).get("active_skills") or 0
             strat = (st.get("working_memory") or {}).get("active_strategy_id") or "-"
-            diag = st.get("evolution_diagnostics") or {}
-            pol = st.get("self_policy") or {}
             mis = st.get("missions") or {}
+            tr = diag.get("inference_trace") or {}
+            src_tag = f"{tr.get('source', '?')}:{tr.get('reason', '?')}"
             m_tag = f"{mis.get('active_id', '-')}:{mis.get('active_phase', '-')}(f={mis.get('findings_count', 0)},d={mis.get('differences_count', 0)})"
             print(
-                f"[t={st.get('tick')} | {topic} | id={ident} | strat={strat} | sk={sk_n} | pol={pol.get('active_count', 0)}(rw={pol.get('rewrite_count', 0)}) | m={m_tag} | blk={diag.get('blocker', 'none')} | wm={wm} | c={st.get('causal_links', 0)}] P42: {thought[:160]}"
+                f"[t={st.get('tick')} | {src_tag} | {topic} | id={ident} | strat={strat} | sk={sk_n} | pol={pol.get('active_count', 0)}(rw={rw_cur}) | m={m_tag} | blk={diag.get('blocker', 'none')} | wm={wm} | c={st.get('causal_links', 0)}] P42: {thought[:160]}"
             )
             low_t = thought.lower()
-            if any(k in low_t for k in ("programozó", "orvos", "újabb érzékszerv", "szeretném kérni", "építsd be", "szükségem lenne", "hiányolom")):
+            if any(k in low_t for k in ("kedves programozó", "orvos", "újabb érzékszerv", "szeretném kérni", "építsd be", "szükségem lenne", "hiányolom")):
                 print("NEW_NATURAL_REQUEST_DETECTED:", thought)
                 break
 
