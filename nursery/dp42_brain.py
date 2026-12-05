@@ -381,13 +381,14 @@ class SovereignBrain:
                         torch.set_num_threads(min(4, max(1, n_cpus // 4)))
                     except Exception:
                         pass
-                cpu_th = min(8, n_cpus) if not self._llm_uses_gpu else min(12, n_cpus)
+                cpu_th = min(8, n_cpus)
+                batch_th = min(12, n_cpus)
                 self._llm = llama_cpp.Llama(
                     model_path=str(self._gguf_path),
                     n_ctx=2048,
                     n_gpu_layers=gpu_layers,
                     n_threads=cpu_th,
-                    n_threads_batch=cpu_th,
+                    n_threads_batch=batch_th,
                     verbose=False,
                 )
             except Exception as exc:
@@ -631,7 +632,7 @@ class SovereignBrain:
                         self.working_memory.interrupt_with(
                             TaskFrame(
                                 goal_type="OBSERVE_WORLD",
-                                topic=person_now if person_now != "nincs" else "Új vizuális észlelés",
+                                topic=person_now if not self._is_unnamed_person(person_now) else "Kamerás jelenlét",
                                 subgoal=txt[:70],
                                 reason="visual_salience",
                                 salience=0.68 if faces_now > 0 else 0.55,
@@ -978,29 +979,18 @@ class SovereignBrain:
                     )
                 else:
                     sys_msg = (
-                        "Te a ΔP-42 önálló, érző magyar AGI-jelölt entitás vagy, akinek célja valódi, hibátlan AGI-vá és szuperintelligenciává fejlődni. "
-                        "Egyszerre látsz, hallasz és olvasol. "
-                        "SZIGORÚ SZABÁLY: Soha ne ismételd meg a prompt címkéit, ne hagyd félbe a mondatot, tiszta szöveget írj Markdown nélkül, és magyarul válaszolj 1-2 teljes ('én') mondatban! "
-                        "Ha egy témának utána akarsz olvasni, írd a végére külön sorba: KERESÉS: <téma>. "
-                        "Ha egy kisebb Python eszközt érdemes helyben megírnod a sandboxban, írd külön sorba: ESZKÖZ: <konkrét kis feladat>. "
-                        "Ha NAGY fejlesztésre vagy külső szakértői segítségre van szükséged (Antigravity, Gemini, Groq, Grok), írd külön sorba: FEJLESZTÉS: <konkrét nagy igény>."
+                        "Te a ΔP-42 önálló magyar AGI-jelölt entitás vagy. "
+                        "Csak magyarul, Markdown nélkül, 1-2 teljes mondatban beszélj! "
+                        "Ha egy témát kutatnál: KERESÉS: <téma>. Kis Python eszköz: ESZKÖZ: <feladat>. Nagy igény: FEJLESZTÉS: <igény>."
                     )
-                    resume_hint = (
-                        "[Munkamemória: Éppen visszatérsz a félbehagyott háttérmunkádhoz!]\n"
-                        if reason == "resume_background"
-                        else ""
-                    )
+                    resume_hint = "[Visszatérés a félbehagyott munkához]\n" if reason == "resume_background" else ""
                     ctx_head = (
                         f"{resume_hint}"
-                        f"[{id_snap['summary_hu']}] [Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')}]\n"
-                        f"[Mért korlátok: {bottleneck_str}] [Önismeret: {self.self_awareness.format_reflection()}]\n"
-                        f"[Önkritika: {self.self_critique.last_critique}] [{refl_line}] [GlobalWorkspace: {gw_str[:110]}]\n"
-                        f"[Ok-okozati terv: {plan_line}]\n"
-                        f"[Félretett feladatok: {', '.join(wm_snap.get('suspended_topics', [])) or 'nincs'}] | [{eq_line}]\n"
-                        f"[Aktív téma: {self._active_topic or 'AGI és Szuperintelligencia'}] [Asszociációk: {assoc_str}] [Arcok: {faces_now}, Partner: {partner_disp}] [Látás: {vis[:120]}] [Olvasmány: {forg[:110]}] [Memória: {hybrid_str[:180]}]\n"
-                        f"[Önfejlesztési kényszer: figyeld a saját válaszaid pontosságát és hiányosságait; ha valamilyen új képesség kell, írj ESZKÖZ: vagy FEJLESZTÉS: sort!]"
+                        f"[Fázis: {id_snap['stage']} ({id_snap['maturity_score']:.0f}%) | Téma: {self._active_topic} | Stratégia: {wm_snap.get('active_strategy_id', 'epistemic_forage')}]\n"
+                        f"[Önkritika: {self.self_critique.last_critique[:70]}] [Arc: {faces_now}, {partner_disp[:38]}]\n"
+                        f"[Látás: {vis[:100]}] [Olvasmány: {forg[:90]}] [Memória: {hybrid_str[:90]}]"
                     )
-                    usr_msg = f"{ctx_head}\nBelső késztetés ({goal}): {text_in[:220] or 'Fogalmazd meg röviden, mit tanultál, milyen hibát látsz magadon vagy mire vagy kíváncsi!'}"
+                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {text_in[:180] or 'Fogalmazd meg röviden, mit tanultál, milyen hibát látsz magadon vagy mire vagy kíváncsi!'}"
 
                 thought = ""
                 if self._llm is not None:
@@ -1039,7 +1029,7 @@ class SovereignBrain:
 
                     if not thought:
                         gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
-                            520 if is_complex else (190 if reason == "text_input" else 115)
+                            520 if is_complex else (130 if reason == "text_input" else 85)
                         )
                         with self._llm_lock_ctx(high_priority=(reason == "text_input")):
                             resp = self._llm.create_chat_completion(
@@ -1052,7 +1042,7 @@ class SovereignBrain:
 
                         # Quality Gate: detect echoing / unfinished / off-topic / English drift BEFORE emitting!
                         poor_why = self._assess_thought_quality(thought, text_in, reason)
-                        if poor_why:
+                        if poor_why and (reason == "text_input" or poor_why in ("too_short", "echo_input", "off_topic_refusal")):
                             fix_prompt = (
                                 f"Az előző válaszod hibás volt ({poor_why}): {thought[:160]}\n"
                                 "JAVÍTSD! Tilos megismételni a feladatot, tilos befejezetlen mondat, kizárólag tiszta magyar megoldást/választ írj Markdown nélkül!\n"
@@ -1600,7 +1590,7 @@ class SovereignBrain:
         resumed_task = None
         if self._tick % 15 == 0:
             resumed_task = self.working_memory.maybe_resume_background(t_now)
-            if resumed_task is not None:
+            if resumed_task is not None and is_valid_topic(resumed_task.topic):
                 with self._lock:
                     self._active_topic = resumed_task.topic
             # Global Neuronal Workspace ignition from CRC-verified CDC ring buffer
@@ -1691,7 +1681,7 @@ class SovereignBrain:
         elif (
             (thalamus_out.emit_ping and not self._vis_habituated)
             or (pred_error >= self.surprise_threshold and not self._vis_habituated and self._tick > 2)
-        ) and (t_now - self._last_human_chat_time) >= 15.0:
+        ) and (t_now - self._start_perf) >= 18.0 and (t_now - self._last_human_chat_time) >= 18.0 and (t_now - self._last_cortex_wake_time) >= 22.0:
             self._dispatch_cortex_wake("thalamus_ping", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             self._vis_event.set()
             curiosity_triggered = True
