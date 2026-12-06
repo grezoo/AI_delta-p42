@@ -942,12 +942,15 @@ class SovereignBrain:
             # Downsample grayscale 24x32 for structural novelty detection (no VLM spam on static wall)
             gray_small = np.mean(latest_fr[::10, ::10, :3], axis=2) if latest_fr.ndim == 3 else latest_fr[::10, ::10]
             if self._habituated_frame_small is not None and self._habituated_frame_small.shape == gray_small.shape:
-                vis_diff = float(np.mean(np.abs(gray_small.astype(np.float32) - self._habituated_frame_small.astype(np.float32))) / 255.0)
+                px_diff = np.abs(gray_small.astype(np.float32) - self._habituated_frame_small.astype(np.float32))
+                vis_diff = float(np.mean(px_diff) / 255.0)
+                active_ratio = float(np.mean(px_diff > 20.0))
             else:
                 vis_diff = 1.0
+                active_ratio = 1.0
             self._habituated_frame_small = gray_small.astype(np.float32)
-            # Only invoke VLM if frame physically changed OR first percept OR 18s slow periodic refresh
-            if vis_diff < 0.025 and (now - self._last_vlm_eval_ts) < 18.0 and self._visual_percept:
+            # Only invoke VLM if frame physically changed (global or local patch) OR 18s slow periodic refresh
+            if vis_diff < 0.018 and active_ratio < 0.025 and (now - self._last_vlm_eval_ts) < 18.0 and self._visual_percept:
                 with self._lock:
                     self._vis_habituated = True
                 continue
@@ -993,7 +996,7 @@ class SovereignBrain:
                         self.concept_graph.observe(txt, valence=0.05)
                     self._publish_packet("VisualCortex", "Thalamus", txt[:200], vec_48d=vis_vec)
                     # Strong novel visual stimulus or face detection draws foreground attention temporarily
-                    if faces_now > 0 or vis_novelty >= 0.35:
+                    if faces_now > 0 or vis_novelty >= 0.22:
                         self.working_memory.interrupt_with(
                             TaskFrame(
                                 goal_type="OBSERVE_WORLD",
