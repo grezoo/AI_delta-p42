@@ -268,11 +268,11 @@ class AGIExperimentLab:
                 f"Jelenlegi legjobb kód:\n```python\n{self.best_code[:900]}\n```\n"
                 "FELADAT: Ne foglalkozz AGI-veszélyekkel vagy elméleti korlátokkal — bátran, mérnöki fókusszal javítsd a kódot! "
                 "Mondd meg röviden, miért bukott el a fenti eseteken, és írj egy javított, stdlib-only "
-                "`def run(context: dict) -> dict` Python megoldást PONTOSAN ezekkel a visszatérő kulcsokkal:\n"
+                "`def run(context: dict) -> dict` Python megoldást (TILOS konstans példalistát beégetni, a `context` kulcsaiból számolj!):\n"
                 "- Mindig legyen `'ok': True` a dictben (NE `'status': 'success'`).\n"
-                "- `abductive_root_cause`: `{'ok': True, 'cause': '<ok neve str>'}`\n"
-                "- `causal_chain_planning`: `{'ok': True, 'plan': ['akcio_nev_1', 'akcio_nev_2']}` (stringek listája!)\n"
-                "- `contradiction_filter`: `{'ok': True, 'anomalies': ['kulcs1', ...]}` (eltérő kulcsok listája!)."
+                "- Ha `context.get('task') == 'abductive_root_cause'`: bemenet `observations: list[str]`, `rules: list[{'if': [...], 'then': [...]}]` -> kimenet `{'ok': True, 'cause': '<legjobban illeszkedő rule if elemei>'}`.\n"
+                "- Ha `context.get('task') == 'causal_chain_planning'`: bemenet `start: list[str]`, `goal: list[str]`, `actions: list[{'name': str, 'pre': [...], 'add': [...]}]` -> kimenet `{'ok': True, 'plan': ['akcio_nev_1', ...]}`.\n"
+                "- Ha `context.get('task') == 'contradiction_filter'`: bemenet `obs_a: list['kulcs:érték']`, `obs_b: list['kulcs:érték']` -> kimenet `{'ok': True, 'anomalies': ['eltérő_kulcs', ...]}`."
             )
             resp = self.dev_advisor.ask(
                 AdvisorRequest(
