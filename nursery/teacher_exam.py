@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from nursery.teacher_protocol import build_teacher_protocol_prompt, enforce_non_empty_verdict
+
 
 class TeacherExamLoop:
     """Autonomous external examiner using DevAdvisorBridge (Gemini/Groq)."""
@@ -106,26 +108,22 @@ class TeacherExamLoop:
         weakest = "önkritika" if not has_self_critique else ("memória" if not key_recalled else "mélyebb absztrakció")
         hint = "Idézd a saját gyengébb mondatodat és írj helyette konkrétabb, rendszer-specifikus választ."
         provider = "local_rubric"
+        raw_verdict: Dict[str, Any] = {}
 
         if self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
             try:
                 from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest
 
-                q = (
-                    "TANÁRI SZABÁLYZAT: Nem vagy lokális optimalizáló. A kamera/videó csak környezet. "
-                    "Ne javasolj +2% képfelismerést vagy lokális trükköt! Keresd meg a legnagyobb kognitív korlátot a "
-                    "`Világmodell -> Hipotézis -> Kísérlet -> Önkritika -> Fejlesztési backlog -> Új verzió` hurokban!\n"
-                    f"Vizsgáztasd szigorúan ΔP-42-t (0-10 skálán) az alábbi 2 körös válaszai alapján:\n"
+                ctx_block = (
                     f"Elvárt kulcs: {key}\n"
                     f"1. KÖR KÉRDÉS: {t1}\n1. KÖR VÁLASZ: {a1[:500]}\n1. KÖR THOUGHT: {r1.get('thought','')}\n"
-                    f"2. KÖR KÉRDÉS: {t2}\n2. KÖR VÁLASZ: {a2[:500]}\n2. KÖR THOUGHT: {r2.get('thought','')}\n"
-                    'Adj vissza KIZÁRÓLAG egy JSON-t ezekkel a kulcsokkal: '
-                    '{"memory": 0-10, "abstraction": 0-10, "self_reflection": 0-10, "consistency": 0-10, "identity": 0-10, "weakest": "...", "improvement_hint": "..."}'
+                    f"2. KÖR KÉRDÉS: {t2}\n2. KÖR VÁLASZ: {a2[:500]}\n2. KÖR THOUGHT: {r2.get('thought','')}"
                 )
+                q = build_teacher_protocol_prompt(ctx_block)
                 resp = self.dev_advisor.ask(
                     AdvisorRequest(
                         purpose=AdvisorPurpose.LEARNING,
-                        topic="ΔP-42 Tanári Vakteszt Értékelés",
+                        topic="ΔP-42 Tanári Vakteszt Értékelés (Protokoll V1.0)",
                         question=q,
                     )
                 )
@@ -136,12 +134,15 @@ class TeacherExamLoop:
                             scores[k] = max(0, min(10, int(parsed[k])))
                     weakest = str(parsed.get("weakest", weakest))[:80]
                     hint = str(parsed.get("improvement_hint", hint))[:220]
+                    raw_verdict = parsed
                     provider = str(getattr(resp, "provider", "advisor"))
             except Exception:
                 pass
 
+        verdict = enforce_non_empty_verdict(raw_verdict, {k: int(v) for k, v in scores.items()})
         avg = round(sum(int(scores[k]) for k in ("memory", "abstraction", "self_reflection", "consistency", "identity")) / 5.0, 2)
         prev_avg = float(self.last_exam.get("avg_score", avg)) if self.last_exam else avg
+        decision = "MEGTART" if avg >= prev_avg else "ELVET"
         record = {
             "ts": time.time(),
             "key": key,
@@ -152,6 +153,8 @@ class TeacherExamLoop:
             "score_before": prev_avg,
             "score_after": avg,
             "delta": round(avg - prev_avg, 2),
+            "decision": decision,
+            "verdict": verdict,
             "weakest": weakest,
             "improvement_hint": hint,
             "provider": provider,

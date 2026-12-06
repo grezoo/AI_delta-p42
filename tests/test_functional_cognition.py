@@ -512,6 +512,27 @@ def test_v4_improvement_lifecycle_end_to_end(tmp_path):
     assert abs(done_item["comparison"]["delta"] - 0.32) < 1e-4
 
 
+def test_teacher_protocol_v1_priority_order_and_verdict_enforcement(tmp_path):
+    """Teacher Protocol V1.0 must enforce Önreflexió #1 before Teljesítmény #7 and reject 'nincs hiba'."""
+    from nursery.dp42_brain import SovereignBrain
+    from nursery.teacher_exam import TeacherExamLoop
+    from nursery.teacher_protocol import TEACHER_PRIORITY_ORDER, enforce_non_empty_verdict
+
+    assert TEACHER_PRIORITY_ORDER[0]["area"] == "Önreflexió"
+    assert TEACHER_PRIORITY_ORDER[-1]["area"] == "Teljesítmény"
+
+    verdict = enforce_non_empty_verdict({"largest_bottleneck": "Nincs hiba, minden rendben"}, {"memory": 9, "self_reflection": 4})
+    assert "nincs hiba" not in verdict["largest_bottleneck"].lower()
+    assert "self_reflection" in verdict["largest_bottleneck"]
+    assert verdict["recommended_backlog_item"] and verdict["expected_cognitive_gain"]
+
+    brain = SovereignBrain(graph_path=tmp_path / "g.pt", weights_path=None, enable_cortex=False, enable_vlm=False, enable_epistemic_foraging=False)
+    exam = TeacherExamLoop(dev_advisor=None, respond_fn=lambda txt, s, m: brain.respond_to_bridge(txt, session=s, mode=m), state_path=tmp_path / "ex.json")
+    rec = exam.run_exam()
+    assert rec["decision"] in ("MEGTART", "ELVET")
+    assert set(rec["verdict"].keys()) == {"largest_bottleneck", "evidence", "recommended_backlog_item", "expected_cognitive_gain"}
+
+
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
     from nursery.self_improvement_v3 import V3SelfImprovementPipeline
