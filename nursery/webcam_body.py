@@ -479,7 +479,27 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "working_memory": brain.working_memory.snapshot() if hasattr(brain, "working_memory") else {},
                     "identity": brain.identity_tracker.snapshot() if hasattr(brain, "identity_tracker") else {},
                     "skills": brain.skill_registry.snapshot() if hasattr(brain, "skill_registry") else {},
-                    "reflection": brain.self_reflection.snapshot() if hasattr(brain, "self_reflection") else {},
+                    "reflection": (
+                        lambda base_r, v3_s, exp_s: {
+                            **base_r,
+                            "identified_problem": (
+                                (v3_s.get("last_cycle") or {}).get("plan", {}).get("reason")
+                                or ((v3_s.get("backlog") or {}).get("top_open") or [{}])[0].get("problem")
+                                or exp_s.get("current_self_gap", "önértékelési hurok inicializálása")
+                            ),
+                            "hypothesis": (
+                                (v3_s.get("last_cycle") or {}).get("plan", {}).get("proposal")
+                                or ((v3_s.get("backlog") or {}).get("top_open") or [{}])[0].get("proposal")
+                                or exp_s.get("current_approach", "világmodell -> hipotézis -> kísérlet")
+                            ),
+                            "experiment": f"{exp_s.get('stage', 'STANDARD_COGNITIVE')} v{exp_s.get('best_version', 0)} ({round(float(exp_s.get('best_score', 0.0))*100)}%)",
+                            "confidence": round(float(exp_s.get("best_score", 0.0)) or 0.72, 2),
+                        }
+                    )(
+                        brain.self_reflection.snapshot() if hasattr(brain, "self_reflection") else {},
+                        brain.v3_pipeline.get_summary() if hasattr(brain, "v3_pipeline") else {},
+                        brain.experiment_lab.get_summary() if hasattr(brain, "experiment_lab") else {},
+                    ),
                     "self_policy": brain.self_policy.snapshot() if hasattr(brain, "self_policy") else {},
                     "decision_weights": brain.decision_weights.snapshot() if hasattr(brain, "decision_weights") else {},
                     "missions": brain.mission_engine.snapshot() if hasattr(brain, "mission_engine") else {},

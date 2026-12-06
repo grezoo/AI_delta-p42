@@ -112,7 +112,10 @@ class TeacherExamLoop:
                 from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest
 
                 q = (
-                    f"Vizsgáztasd szigorúan ΔP-42-t (0-10 skálán) az alábbi 2 körös válaszai alapján!\n"
+                    "TANÁRI SZABÁLYZAT: Nem vagy lokális optimalizáló. A kamera/videó csak környezet. "
+                    "Ne javasolj +2% képfelismerést vagy lokális trükköt! Keresd meg a legnagyobb kognitív korlátot a "
+                    "`Világmodell -> Hipotézis -> Kísérlet -> Önkritika -> Fejlesztési backlog -> Új verzió` hurokban!\n"
+                    f"Vizsgáztasd szigorúan ΔP-42-t (0-10 skálán) az alábbi 2 körös válaszai alapján:\n"
                     f"Elvárt kulcs: {key}\n"
                     f"1. KÖR KÉRDÉS: {t1}\n1. KÖR VÁLASZ: {a1[:500]}\n1. KÖR THOUGHT: {r1.get('thought','')}\n"
                     f"2. KÖR KÉRDÉS: {t2}\n2. KÖR VÁLASZ: {a2[:500]}\n2. KÖR THOUGHT: {r2.get('thought','')}\n"
