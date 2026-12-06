@@ -19,6 +19,32 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 
+class CuriosityFilter:
+    """Gates perception noise/fragments so ΔP-42 only researches high-value, meaningful concepts."""
+
+    _NOISE_WORDS = {
+        "utcára", "utcán", "szoba", "szobában", "háttér", "háttérben", "előtér", "előtérben",
+        "kamera", "kamerán", "kép", "képen", "közepén", "szélén", "felé", "felől",
+        "amely", "amelyen", "amelyek", "amelyik", "látható", "látszik", "látszó",
+        "közvetlenül", "éppen", "előtt", "mögött", "mellett", "alatt", "fölött",
+    }
+
+    def score_candidate(self, entity: str, importance: float = 0.85, learnability: float = 0.90) -> Dict[str, Any]:
+        tokens = [t.strip(".,!?;:\"'()[]") for t in (entity or "").lower().split() if t.strip()]
+        meaningful = [t for t in tokens if len(t) >= 4 and t not in self._NOISE_WORDS and not t.isdigit()]
+        noise_ratio = 1.0 - (len(meaningful) / max(1, len(tokens))) if tokens else 1.0
+        clean_entity = " ".join(meaningful[:2])
+        value_score = round(float(importance) * float(learnability) * (1.0 - noise_ratio), 3)
+        should_research = bool(clean_entity) and noise_ratio <= 0.4 and value_score >= 0.48
+        return {
+            "raw_entity": entity,
+            "clean_entity": clean_entity,
+            "noise_ratio": round(noise_ratio, 2),
+            "value_score": value_score,
+            "should_research": should_research,
+        }
+
+
 class CuriosityEngine:
     """Detects unknown entities, quantifies knowledge_gap, acquires knowledge, and updates internal model."""
 
@@ -33,6 +59,7 @@ class CuriosityEngine:
         self.forage_fn = forage_fn
         self.record_memory_fn = record_memory_fn
         self.on_backlog = on_backlog
+        self.curiosity_filter = CuriosityFilter()
         self.entities: Dict[str, Dict[str, Any]] = {}
         self.last_event: Dict[str, Any] = {}
         self._load_state()
@@ -86,10 +113,18 @@ class CuriosityEngine:
         }
 
     def observe_and_acquire(self, entity: str, importance: float = 0.85) -> Dict[str, Any]:
-        """Runs the full 8-step cycle on an entity: detect gap -> plan -> forage -> update model."""
-        key = (entity or "").strip().lower()[:60]
-        if not key:
-            return {}
+        """Runs the gated 8-step cycle: filter -> detect gap -> plan -> forage -> validate -> update model."""
+        filt = self.curiosity_filter.score_candidate(entity, importance=importance)
+        if not filt["should_research"]:
+            self.last_event = {
+                "entity": entity,
+                "filtered_out": True,
+                "reason": f"CuriosityFilter elutasította (noise_ratio={filt['noise_ratio']}, value={filt['value_score']})",
+                "action": "ignore",
+                "ts": time.time(),
+            }
+            return self.last_event
+        key = filt["clean_entity"][:60]
         before = self.assess_entity(key, importance=importance)
         if before["known"]:
             self.last_event = {**before, "status": "already_known", "ts": time.time()}
@@ -124,8 +159,12 @@ class CuriosityEngine:
             except Exception:
                 learned_summary = ""
 
+        validated = False
         if learned_summary:
-            new_conf = min(0.92, before["confidence"] + 0.72)
+            key_tokens = [tok for tok in key.split() if len(tok) >= 4]
+            low_sum = learned_summary.lower()
+            validated = len(learned_summary) >= 24 and any(tok in low_sum or tok[:4] in low_sum for tok in key_tokens)
+            new_conf = min(0.92, before["confidence"] + (0.72 if validated else 0.20))
             if self.record_memory_fn is not None:
                 try:
                     self.record_memory_fn(key, learned_summary[:500])
@@ -135,25 +174,29 @@ class CuriosityEngine:
             new_conf = before["confidence"]
 
         new_gap = round(max(0.0, 1.0 - new_conf), 2)
-        known_now = new_gap < 0.35
+        known_now = new_gap < 0.35 and validated
         self.entities[key] = {
             "confidence": round(new_conf, 2),
             "knowledge_gap": new_gap,
             "known": known_now,
+            "validated": validated,
             "summary": learned_summary[:320],
             "plan": plan,
             "updated_ts": time.time(),
         }
         readiness_msg = (
-            f"Megismertem a(z) '{key}' fogalmát/szabályait (tudáshiány: {before['knowledge_gap']} -> {new_gap}). Kipróbáljuk / gyakoroljunk együtt?"
+            f"Megismertem és ellenőriztem: '{key}' (tudáshiány: {before['knowledge_gap']} -> {new_gap}). Kipróbáljuk / gyakoroljunk együtt?"
             if known_now
             else f"Kutatás folyamatban '{key}' témában (maradék tudáshiány: {new_gap})."
         )
         self.last_event = {
             "entity": key,
+            "filtered_out": False,
+            "value_score": filt["value_score"],
             "gap_before": before["knowledge_gap"],
             "gap_after": new_gap,
             "known": known_now,
+            "validated": validated,
             "plan": plan,
             "readiness_message": readiness_msg,
             "ts": time.time(),

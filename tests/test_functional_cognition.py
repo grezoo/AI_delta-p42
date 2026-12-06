@@ -625,8 +625,15 @@ def test_curiosity_engine_unknown_entity_to_acquired_knowledge(tmp_path):
     assert ev["known"] is True
     assert ev["plan"]["plan"] == ["kutatás", "tanulás", "gyakorlás"]
     assert len(stored_mem) == 1 and len(backlog_items) == 1
+    assert ev["validated"] is True and ev["filtered_out"] is False
     assert "gyakoroljunk" in ev["readiness_message"] or "Megismertem" in ev["readiness_message"]
     assert ce.assess_entity("sakktábla")["known"] is True
+
+    # CuriosityFilter must reject noisy OCR/spatial fragments without polluting backlog
+    noise_ev = ce.observe_and_acquire("utcára amelyen")
+    assert noise_ev["filtered_out"] is True
+    assert noise_ev["action"] == "ignore"
+    assert len(backlog_items) == 1
 
 
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
