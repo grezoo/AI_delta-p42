@@ -636,6 +636,40 @@ def test_curiosity_engine_unknown_entity_to_acquired_knowledge(tmp_path):
     assert len(backlog_items) == 1
 
 
+def test_audit_checklist_v1_strict_measurement_gate():
+    """AuditChecklistV1 must fail narrative-only empty state and pass only when raw measurements succeed."""
+    from nursery.audit_checklist import AuditChecklistV1
+
+    aud = AuditChecklistV1()
+    empty_res = aud.run_audit({})
+    assert empty_res["passed"] == 0 and empty_res["overall"] == "PARTIAL"
+
+    full_state = {
+        "teacher_exam": {
+            "count": 3,
+            "last_exam": {
+                "score_before": 5.2,
+                "score_after": 6.8,
+                "avg_score": 6.8,
+                "provider": "gemini",
+                "scores": {"memory": 9},
+                "verdict": {"largest_bottleneck": "SELF_MODEL", "evidence": "e1", "recommended_backlog_item": "b1"},
+            },
+        },
+        "experiment_lab": {
+            "stage": "UNSOLVED_FRONTIER",
+            "best_score": 1.0,
+            "history": [{"score": 0.33}, {"score": 1.0}],
+            "world_transfer": {"mean_score": 0.91, "holdout_mean": 0.83},
+            "meta_learning": {"pre": {"predicted_outcome": 0.8}, "post": {"prediction": 0.8, "actual": 0.83, "validated": True}},
+        },
+        "curiosity": {"last_event": {"entity": "sakktábla", "gap_before": 0.88, "gap_after": 0.16, "validated": True, "filtered_out": False}},
+        "v3_improvement": {"backlog": {"top_open": [{"problem": "csonkulás", "proposal": "n_ctx=3072"}]}},
+    }
+    full_res = aud.run_audit(full_state)
+    assert full_res["passed"] == 10 and full_res["overall"] == "PASS"
+
+
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
     from nursery.self_improvement_v3 import V3SelfImprovementPipeline

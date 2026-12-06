@@ -10,6 +10,8 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 import uuid
 
+from nursery.audit_checklist import AuditChecklistV1
+
 _HTML = """<!doctype html>
 <html lang="hu"><head><meta charset="utf-8"><title>ΔP-42 V2 Live</title>
 <style>body{background:#0b111a;color:#e2e8f0;font-family:system-ui;margin:16px}
@@ -60,6 +62,7 @@ h2,h3{color:#38bdf8} .ep{border-left:3px solid #38bdf8;padding-left:12px;margin:
 <div class="ep"><h3>POST /api/copilot/challenge</h3><p>Vakteszt / logikai vagy AGI-kihívás futtatása.</p><pre>Kérés: {"session": "copilot", "challenge": "Van három kapcsoló..."}\nVálasz: {"answer": "...", "reasoning": "...", "confidence": 0.86}</pre></div>
 <div class="ep"><h3>GET /api/copilot/selftest</h3><p>Egyedi challenge ID generálása és memóriába mentése többkörös konzisztencia-teszthez.</p><pre>{"ok": true, "challenge_id": "a1b2c3d4", "challenge": "...", "state_version": 123}</pre></div>
 <div class="ep"><h3>GET /api/copilot/transcript</h3><p>Minden Copilot session üzenet, válasz és belső állapotváltozás naplója.</p><pre>{"ok": true, "count": 3, "entries": [...]}</pre></div>
+<div class="ep"><h3>GET /api/copilot/audit</h3><p>ΔP-42 Audit Checklist V1.0 — 10 szigorú mérésalapú ellenőrzés (narratíva nélkül).</p><pre>{"passed": 8, "total": 10, "overall": "PARTIAL", "checks": {...}}</pre></div>
 </body></html>"""
 
 
@@ -225,6 +228,10 @@ class BrainDashboardServer:
                 elif self.path == "/api/copilot/run_exam":
                     res = parent.on_run_exam() if parent.on_run_exam else {"ok": False, "error": "no_exam_hook"}
                     self._send_json(200, {"ok": True, "exam": res})
+                elif self.path == "/api/copilot/audit":
+                    with parent._lock:
+                        st = dict(parent._state)
+                    self._send_json(200, AuditChecklistV1().run_audit(st))
                 elif self.path.startswith("/api/cam.jpg"):
                     with parent._lock:
                         img = parent._cam_jpg
@@ -236,6 +243,10 @@ class BrainDashboardServer:
                 elif self.path == "/api/copilot/run_exam":
                     res = parent.on_run_exam() if parent.on_run_exam else {"ok": False, "error": "no_exam_hook"}
                     self._send_json(200, {"ok": True, "exam": res})
+                elif self.path == "/api/copilot/audit":
+                    with parent._lock:
+                        st = dict(parent._state)
+                    self._send_json(200, AuditChecklistV1().run_audit(st))
                 else:
                     body = _HTML.encode("utf-8")
                     self.send_response(200)
@@ -354,6 +365,10 @@ class BrainDashboardServer:
                 elif self.path == "/api/copilot/run_exam":
                     res = parent.on_run_exam() if parent.on_run_exam else {"ok": False, "error": "no_exam_hook"}
                     self._send_json(200, {"ok": True, "exam": res})
+                elif self.path == "/api/copilot/audit":
+                    with parent._lock:
+                        st = dict(parent._state)
+                    self._send_json(200, AuditChecklistV1().run_audit(st))
                 else:
                     self.send_response(404)
                     self.end_headers()
