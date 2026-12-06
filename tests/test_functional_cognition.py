@@ -271,3 +271,4 @@ def run(context: dict) -> dict:
     assert r4.score == 1.0
     assert lab.best_version == 4
     assert lab.best_score == 1.0
+    assert lab.stage == "UNSOLVED_FRONTIER"

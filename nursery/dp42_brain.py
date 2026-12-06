@@ -895,11 +895,35 @@ class SovereignBrain:
         )
         return {"ok": False, "mode": "quarantined", "error": rep.error_signature or msg, "diagnosis": diag.category.value}
 
+    def _maybe_run_experiment_iteration(self) -> None:
+        now_exp = time.perf_counter()
+        if (now_exp - self._last_experiment_ts) < 45.0:
+            return
+        if (time.time() - getattr(self, "_last_human_chat_time", 0.0)) < 12.0:
+            return
+        if self.experiment_lab.best_score >= 1.0 and self.experiment_lab.stage == "UNSOLVED_FRONTIER" and (now_exp - self._last_experiment_ts) < 120.0:
+            return
+        self._last_experiment_ts = now_exp
+        with self._lock:
+            eq = self._latest_epistemic_query
+            es = self._latest_epistemic_summary
+        exp_rec = self.experiment_lab.run_iteration(epistemic_query=eq, epistemic_summary=es)
+        self._publish_packet(
+            "ExperimentLab",
+            "PFC",
+            f"[{self.experiment_lab.stage}] AGI kísérlet v{exp_rec.version} ({exp_rec.approach}): {exp_rec.score:.0%} ({exp_rec.passed_cases}/{exp_rec.total_cases}) | promoted={exp_rec.promoted}",
+            salience=0.82 if exp_rec.promoted else 0.55,
+        )
+
     def _skill_loop(self) -> None:
         while self._cortex_running:
             try:
                 item = self._skill_queue.get(timeout=0.4)
             except queue.Empty:
+                try:
+                    self._maybe_run_experiment_iteration()
+                except Exception as exc:
+                    logger.warning(f"ExperimentLab idle error: {exc}")
                 continue
             if item is None:
                 break
@@ -915,19 +939,7 @@ class SovereignBrain:
                 if res.get("ok"):
                     self.mission_engine.mark_skill_verified(goal)
                     self._publish_packet("SkillCortex", "PFC", f"Python eszköz aktív: {res.get('message') or res.get('skill_id')}", salience=0.78)
-                now_exp = time.perf_counter()
-                if (now_exp - self._last_experiment_ts) >= 45.0 and self.experiment_lab.best_score < 1.0:
-                    self._last_experiment_ts = now_exp
-                    with self._lock:
-                        eq = self._latest_epistemic_query
-                        es = self._latest_epistemic_summary
-                    exp_rec = self.experiment_lab.run_iteration(epistemic_query=eq, epistemic_summary=es)
-                    self._publish_packet(
-                        "ExperimentLab",
-                        "PFC",
-                        f"AGI kísérlet v{exp_rec.version} ({exp_rec.approach}): {exp_rec.score:.0%} ({exp_rec.passed_cases}/{exp_rec.total_cases}) | promoted={exp_rec.promoted}",
-                        salience=0.82 if exp_rec.promoted else 0.55,
-                    )
+                self._maybe_run_experiment_iteration()
             except Exception as exc:
                 logger.warning(f"SkillCortex error: {exc}")
 

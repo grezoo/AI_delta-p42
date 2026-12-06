@@ -145,7 +145,16 @@ class AGIExperimentLab:
         self.best_score: float = 0.0
         self.best_version: int = 0
         self.best_code: str = ""
-        self.current_approach: str = "Abductive + Causal + Contradiction Baseline"
+        self.stage: str = "KNOWN_FRONTIER"
+        self.frontier_index: int = 0
+        self.frontier_approaches: List[Dict[str, str]] = [
+            {"name": "Abductive Reasoning (ABLkit)", "gap": "Hiányzó rejtett okok feltárása zajos megfigyelésekből"},
+            {"name": "Causal World-Model Planning (Active Inference)", "gap": "Többlépéses előfeltétel-hatás akciótervezés"},
+            {"name": "Global Workspace Contradiction Filter (SOAR/GWT)", "gap": "Ellentmondó állítások és állapoteltérések kiszűrése"},
+            {"name": "Unified Hybrid AGI Kernel", "gap": "Abdukció + kauzális tervezés + önellenőrzés egységesítése"},
+        ]
+        self.current_approach: str = self.frontier_approaches[0]["name"]
+        self.current_self_gap: str = self.frontier_approaches[0]["gap"]
         self.last_score: float = 0.0
         self.last_failed_cases: List[str] = []
         self.plateau_streak: int = 0
@@ -161,7 +170,10 @@ class AGIExperimentLab:
             self.best_score = float(data.get("best_score", 0.0))
             self.best_version = int(data.get("best_version", 0))
             self.best_code = str(data.get("best_code", ""))
+            self.stage = str(data.get("stage", self.stage))
+            self.frontier_index = int(data.get("frontier_index", self.frontier_index))
             self.current_approach = str(data.get("current_approach", self.current_approach))
+            self.current_self_gap = str(data.get("current_self_gap", self.current_self_gap))
             self.last_score = float(data.get("last_score", 0.0))
             self.last_failed_cases = list(data.get("last_failed_cases", []))
             self.plateau_streak = int(data.get("plateau_streak", 0))
@@ -177,7 +189,10 @@ class AGIExperimentLab:
                 "best_score": round(self.best_score, 4),
                 "best_version": self.best_version,
                 "best_code": self.best_code,
+                "stage": self.stage,
+                "frontier_index": self.frontier_index,
                 "current_approach": self.current_approach,
+                "current_self_gap": self.current_self_gap,
                 "last_score": round(self.last_score, 4),
                 "last_failed_cases": self.last_failed_cases[:8],
                 "plateau_streak": self.plateau_streak,
@@ -274,8 +289,17 @@ class AGIExperimentLab:
         candidate_code: Optional[str] = None,
     ) -> ExperimentRecord:
         """Executes one full scientific iteration and updates best_code iff score improves."""
-        approach = (epistemic_query or self.current_approach)[:80]
-        self.current_approach = approach
+        if self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
+            self.stage = "UNSOLVED_FRONTIER"
+            self.current_approach = "Open AGI Frontier: Non-Monotonic & Cross-Domain Transfer"
+            self.current_self_gap = "Ismert benchmarkok 100%-on teljesítve -> nyitott, tudósok által megoldatlan AGI-problémák kutatása"
+        elif self.stage == "KNOWN_FRONTIER":
+            fa = self.frontier_approaches[self.frontier_index % len(self.frontier_approaches)]
+            self.current_self_gap = fa["gap"]
+            self.current_approach = (epistemic_query or fa["name"])[:80]
+        else:
+            self.current_approach = (epistemic_query or self.current_approach)[:80]
+        approach = self.current_approach
         next_ver = len(self.history) + 1
         teacher_used = False
 
@@ -326,8 +350,14 @@ class AGIExperimentLab:
             self.best_code = code
             self.plateau_streak = 0
             promoted = True
+            if self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
+                self.stage = "UNSOLVED_FRONTIER"
+                self.current_approach = "Open AGI Frontier: Non-Monotonic & Cross-Domain Transfer"
+                self.current_self_gap = "Ismert benchmarkok 100%-on teljesítve -> nyitott, tudósok által megoldatlan AGI-problémák kutatása"
         else:
             self.plateau_streak += 1
+            if self.stage == "KNOWN_FRONTIER":
+                self.frontier_index = (self.frontier_index + 1) % len(self.frontier_approaches)
             if self.plateau_streak >= 2 and self.best_score < 1.0:
                 self.arch_proposals.append(
                     {
@@ -357,6 +387,8 @@ class AGIExperimentLab:
 
     def get_summary(self) -> Dict[str, Any]:
         return {
+            "stage": self.stage,
+            "current_self_gap": self.current_self_gap,
             "current_approach": self.current_approach,
             "best_score": round(self.best_score, 4),
             "best_version": self.best_version,
