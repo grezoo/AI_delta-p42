@@ -20,13 +20,15 @@ input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#
 <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="topic('kvantumszámítógép')">Kvantum-téma</button><button onclick="topic('neuroplaszticitás')">Neurobiológia</button><button onclick="topic('történelem')">Történelem</button><button onclick="topic('mesterséges általános intelligencia')">AGI-téma</button></div>
 <h4>P42 Gondolata:</h4><pre id="thought"></pre>
 <h4>Wikipédia / Felfedezés:</h4><pre id="epi"></pre>
-<h4>P42 FEJLESZTÉS Kérései:</h4><pre id="reqs"></pre></div></div>
+<h4>P42 FEJLESZTÉS Kérései:</h4><pre id="reqs"></pre>
+<h4>Tanárok Válaszai (Antigravity / Gemini / Groq):</h4><pre id="teachers"></pre></div></div>
 <script>
 async function poll(){try{const r=await fetch('/api/state');const d=await r.json();
 document.getElementById('tele').innerText=JSON.stringify({tick:d.tick,theta:d.theta_deg,delta_p:d.delta_p,goal:d.active_goal,topic:d.active_topic,identity:d.identity?d.identity.stage+' ('+d.identity.maturity_score+')':'-',strategy:d.working_memory?d.working_memory.active_strategy_id:'-',skills:d.skills?d.skills.active_names:[],reflection:d.reflection?d.reflection.last_mutation:'none',safety_ok:!d.safety_blocked,memory:d.hybrid_memory||{},wm:d.working_memory,delta_th:d.thalamus_delta,causal:d.causal_links,critique:d.last_critique,audio:d.acoustic_event,beta:d.beta_synesthesia,T:d.language_temperature,cortex:d.cortex_status,bus:d.bus_packets,vis:d.visual_percept},null,2);
 document.getElementById('thought').innerText=d.latest_thought||'';
 document.getElementById('epi').innerText=(d.epistemic_query?d.epistemic_query+' — ':'')+(d.epistemic_summary||'');
 document.getElementById('reqs').innerText=(d.dev_requests||[]).join('\\n')||'nincs';
+document.getElementById('teachers').innerText=(d.teacher_replies||[]).join('\\n\\n')||'nincs';
 document.getElementById('cam').src='/api/cam.jpg?t='+Date.now();}catch(e){}finally{setTimeout(poll,450);}}
 async function send(){const t=document.getElementById('msg').value;if(!t)return;
 await fetch('/api/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
