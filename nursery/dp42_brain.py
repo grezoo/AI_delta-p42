@@ -1514,7 +1514,12 @@ class SovereignBrain:
                         f"[Önkritika: {self.self_critique.last_critique[:70]}] [Arc: {faces_now}, {partner_disp[:38]}]\n"
                         f"[Látás: {vis[:100]}] [Olvasmány: {forg[:90]}] [Memória: {hybrid_str[:90]}]"
                     )
-                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or 'Elemezd a saját hibajelzéseidet, a mentorod/olvasmányaid válaszait, és dönts: mit kutass, kérdezel-e ANTIGRAVITY:-től, vagy milyen saját Python eszközt/szabályt írj!'}"
+                    default_internal = (
+                        "A friss olvasmányból vagy tapasztalatból most építs egy kézzelfogható lépést (ESZKÖZ: <konkrét Python feladat> vagy SZABÁLY: <új irányelv>), ne csak tovább olvass!"
+                        if forg and forg != "nincs"
+                        else "Elemezd a saját helyzetedet és dönts: mit kutass, kérdezel-e ANTIGRAVITY:-től, vagy milyen saját Python eszközt/szabályt írj!"
+                    )
+                    usr_msg = f"{ctx_head}\nBelső cél ({goal}): {mission_prompt or default_internal}"
 
                 self._cortex_cycle += 1
                 pre_cycle_h = self._compute_cognitive_health_score()
