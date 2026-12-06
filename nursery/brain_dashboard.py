@@ -324,7 +324,9 @@ class BrainDashboardServer:
                     out_payload = {
                         "answer": res.get("answer", res.get("reply", "")),
                         "reasoning": res.get("reasoning", res.get("thought", "")),
+                        "thought": res.get("thought", ""),
                         "confidence": res.get("confidence", 0.5),
+                        "state_version": res.get("state_version", 0),
                     }
                     parent._record_transcript({
                         "ts": time.time(),

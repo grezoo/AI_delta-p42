@@ -424,7 +424,18 @@ def test_copilot_bridge_http_endpoints_and_docs(tmp_path):
         )
         with urllib.request.urlopen(req2, timeout=3) as r:
             cres = json.loads(r.read().decode("utf-8"))
-        assert "answer" in cres and "reasoning" in cres and cres["confidence"] > 0
+        assert "answer" in cres and "reasoning" in cres and "thought" in cres and cres["confidence"] > 0
+        assert cres["answer"] != cres["thought"] and cres["thought"] != cres["reasoning"]
+
+        req3 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/copilot/challenge",
+            data=json.dumps({"session": "copilot", "challenge": "Mi volt az elozo kerdesem?"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req3, timeout=3) as r:
+            cres2 = json.loads(r.read().decode("utf-8"))
+        assert "Harom kapcsolo" in cres2["answer"] or "Harom kapcsolo" in cres2["reasoning"]
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/copilot/selftest", timeout=3) as r:
             st_res = json.loads(r.read().decode("utf-8"))
@@ -432,6 +443,6 @@ def test_copilot_bridge_http_endpoints_and_docs(tmp_path):
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/copilot/transcript", timeout=3) as r:
             tr_res = json.loads(r.read().decode("utf-8"))
-        assert tr_res["ok"] is True and tr_res["count"] == 3
+        assert tr_res["ok"] is True and tr_res["count"] == 4
     finally:
         dash.stop()

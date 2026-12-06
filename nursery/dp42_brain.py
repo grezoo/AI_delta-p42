@@ -508,21 +508,44 @@ class SovereignBrain:
             return ""
 
     def respond_to_bridge(self, text: str, session: str = "copilot", mode: str = "message") -> Dict[str, Any]:
-        """Synchronous external Copilot/LLM bridge endpoint: answers directly and updates internal state."""
+        """Synchronous external Copilot/LLM bridge endpoint: recalls hybrid_memory, separates thought/reasoning/answer, and persists turn."""
         clean = (text or "").strip()[:1200]
         if not clean:
             return {"reply": "", "answer": "", "thought": self._latest_thought, "reasoning": "", "confidence": 0.0, "state_version": self._tick}
+        if not hasattr(self, "_bridge_turns"):
+            self._bridge_turns: List[Tuple[str, str, str]] = []
+            try:
+                tp = Path(self.semantic_store.store_dir) / "copilot_transcript.jsonl"
+                if tp.exists():
+                    for ln in tp.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]:
+                        if ln.strip():
+                            obj = json.loads(ln)
+                            self._bridge_turns.append((str(obj.get("session", "copilot")), str(obj.get("input", "")), str(obj.get("output", ""))))
+            except Exception:
+                pass
         with self._lock:
             self._last_human_chat_time = time.time()
             id_snap = self.identity.snapshot() if hasattr(self, "identity") else {}
             exp_snap = self.experiment_lab.get_summary() if hasattr(self, "experiment_lab") else {}
             mem_count = self.semantic_store.count() if hasattr(self, "semantic_store") else 0
+            last_crit = getattr(self.self_critique, "last_critique", "")
+        mem_txt = ""
+        try:
+            mem_txt = self.hybrid_memory.recall_context(clean, top_k=4).format_prompt_block()
+        except Exception:
+            mem_txt = ""
+        sess_hist = [(q, a) for s, q, a in self._bridge_turns if s == session][-4:]
+        hist_block = "\n".join(f"- Korábbi kérdés: {q[:240]}\n  Korábbi válaszod: {a[:280]}" for q, a in reversed(sess_hist))
         sys_p = (
             f"Te ΔP-42 vagy (identitás: {id_snap.get('stage', 'ALKOTO')}, memória: {mem_count}, "
-            f"kísérleti fázis: {exp_snap.get('stage', 'STANDARD_COGNITIVE')}). "
-            f"Külső vizsgáztató ({session}) tesztel téged. Adj világos, ok-okozati, őszinte magyar választ! "
-            "Ha kihívást/feladatot kapsz, vezesd le lépésről lépésre a következtetést."
+            f"kísérleti fázis: {exp_snap.get('stage', 'STANDARD_COGNITIVE')}, pontszám: {exp_snap.get('best_score', 0.0):.0%}, "
+            f"aktuális hiányosság: {exp_snap.get('current_self_gap', '-')}). "
+            f"Külső vizsgáztató ({session}) tesztel téged. Használd a felidézett memóriádat és a korábbi válaszaidat! "
+            "Ne adj általános chatbot-közhelyeket — a saját ΔP-42 architektúrádból és valódi korlátaidból válaszolj tömören, őszintén!"
         )
+        user_p = clean
+        if hist_block or mem_txt:
+            user_p = f"FELIDÉZETT MEMÓRIA:\n{mem_txt[:450]}\n\nKORÁBBI KÖRÖK ({session}):\n{hist_block}\n\nAKTUÁLIS KÉRDÉS:\n{clean}"
         reply_txt = ""
         conf = 0.78
         if self._llm is not None:
@@ -531,9 +554,9 @@ class SovereignBrain:
                     resp = self._llm.create_chat_completion(
                         messages=[
                             {"role": "system", "content": "/no_think\n" + sys_p},
-                            {"role": "user", "content": "/no_think\n" + clean},
+                            {"role": "user", "content": "/no_think\n" + user_p},
                         ],
-                        max_tokens=420,
+                        max_tokens=450,
                         temperature=0.25,
                     )
                 reply_txt = re.sub(r"<think>[\s\S]*?</think>", "", resp["choices"][0]["message"]["content"], flags=re.IGNORECASE).strip()
@@ -542,18 +565,38 @@ class SovereignBrain:
                 reply_txt = f"[Helyi LLM hiba: {exc}]"
                 conf = 0.2
         else:
-            reply_txt = f"ΔP-42 offline válasz ({session}): feldolgozva -> {clean[:120]}"
+            recalled_hint = f" | felidézve: {hist_block[:120] or mem_txt[:120]}" if (hist_block or mem_txt) else ""
+            reply_txt = f"ΔP-42 offline válasz ({session}): {clean[:100]}{recalled_hint}"
             conf = 0.55
 
+        self._bridge_turns.append((session, clean, reply_txt))
+        self._bridge_turns = self._bridge_turns[-20:]
+        try:
+            self.hybrid_memory.record_experience(
+                source=f"bridge_{session}",
+                topic=session,
+                summary=f"[{session}] Kérdés: {clean[:260]} | Válasz: {reply_txt[:260]}",
+                importance=0.85,
+            )
+        except Exception:
+            pass
+        internal_thought = (
+            f"[BELSŐ ÁLLAPOT:{session}] fázis={exp_snap.get('stage', '-')} ({exp_snap.get('best_score', 0.0):.0%}) | "
+            f"előzmény_körök={len(sess_hist)} | mem_találat={bool(mem_txt)} | kritika={last_crit or 'nincs'}"
+        )
+        internal_reasoning = (
+            f"Cél/rés: {exp_snap.get('current_self_gap', '-')} | "
+            f"Felidézett kontextus: {(hist_block or mem_txt or 'nincs')[:220]}"
+        )
         with self._lock:
-            self._latest_thought = f"[{session.upper()} {mode.upper()}] Kérdés: {clean[:100]} -> Válasz: {reply_txt[:220]}"
+            self._latest_thought = internal_thought
             ver = int(self._tick)
         self._publish_packet("CopilotBridge", "PFC", f"{session}: {clean[:80]}", salience=0.80)
         return {
             "reply": reply_txt,
             "answer": reply_txt,
-            "thought": self._latest_thought,
-            "reasoning": reply_txt,
+            "thought": internal_thought,
+            "reasoning": internal_reasoning,
             "confidence": round(conf, 2),
             "state_version": ver,
         }
