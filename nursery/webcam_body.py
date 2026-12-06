@@ -326,6 +326,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
         on_copilot_message=lambda sess, msg: brain.respond_to_bridge(msg, session=sess, mode="message"),
         on_copilot_challenge=lambda sess, ch: brain.respond_to_bridge(ch, session=sess, mode="challenge"),
         on_run_exam=lambda: brain.teacher_exam.run_exam(),
+        on_mcw1_backlog=lambda it: brain.v3_pipeline.backlog.add_item(**it),
     )
     port = dash.start()
     print(f"ΔP-42 Live Dashboard: http://127.0.0.1:{port}")

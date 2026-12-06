@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 import uuid
 
 from nursery.audit_checklist import AuditChecklistV1
+from nursery.mcw1_protocol import MCW1Runner
 
 _HTML = """<!doctype html>
 <html lang="hu"><head><meta charset="utf-8"><title>ΔP-42 V2 Live</title>
@@ -63,6 +64,7 @@ h2,h3{color:#38bdf8} .ep{border-left:3px solid #38bdf8;padding-left:12px;margin:
 <div class="ep"><h3>GET /api/copilot/selftest</h3><p>Egyedi challenge ID generálása és memóriába mentése többkörös konzisztencia-teszthez.</p><pre>{"ok": true, "challenge_id": "a1b2c3d4", "challenge": "...", "state_version": 123}</pre></div>
 <div class="ep"><h3>GET /api/copilot/transcript</h3><p>Minden Copilot session üzenet, válasz és belső állapotváltozás naplója.</p><pre>{"ok": true, "count": 3, "entries": [...]}</pre></div>
 <div class="ep"><h3>GET /api/copilot/audit</h3><p>ΔP-42 Audit Checklist V1.0 — 10 szigorú mérésalapú ellenőrzés (narratíva nélkül).</p><pre>{"passed": 8, "total": 10, "overall": "PARTIAL", "checks": {...}}</pre></div>
+<div class="ep"><h3>GET /api/copilot/mcw1</h3><p>ΔP-42 Minimal Cognitive World (MCW-1) — két doboz, 50. körös világcsere, 5 PASS feltétel.</p><pre>{"overall": "PASS", "pass_flags": {...}, "performance_after_switch": 0.96}</pre></div>
 </body></html>"""
 
 
@@ -78,6 +80,7 @@ class BrainDashboardServer:
         on_copilot_message: Optional[Callable[[str, str], Dict[str, Any]]] = None,
         on_copilot_challenge: Optional[Callable[[str, str], Dict[str, Any]]] = None,
         on_run_exam: Optional[Callable[[], Dict[str, Any]]] = None,
+        on_mcw1_backlog: Optional[Callable[[Dict[str, Any]], None]] = None,
         transcript_path: Optional[Path] = None,
     ) -> None:
         self.host = host
@@ -89,6 +92,7 @@ class BrainDashboardServer:
         self.on_copilot_message = on_copilot_message
         self.on_copilot_challenge = on_copilot_challenge
         self.on_run_exam = on_run_exam
+        self.on_mcw1_backlog = on_mcw1_backlog
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
@@ -232,6 +236,9 @@ class BrainDashboardServer:
                     with parent._lock:
                         st = dict(parent._state)
                     self._send_json(200, AuditChecklistV1().run_audit(st))
+                elif self.path == "/api/copilot/mcw1":
+                    res = MCW1Runner(on_backlog=parent.on_mcw1_backlog).run()
+                    self._send_json(200, res)
                 elif self.path.startswith("/api/cam.jpg"):
                     with parent._lock:
                         img = parent._cam_jpg
@@ -247,6 +254,9 @@ class BrainDashboardServer:
                     with parent._lock:
                         st = dict(parent._state)
                     self._send_json(200, AuditChecklistV1().run_audit(st))
+                elif self.path == "/api/copilot/mcw1":
+                    res = MCW1Runner(on_backlog=parent.on_mcw1_backlog).run()
+                    self._send_json(200, res)
                 else:
                     body = _HTML.encode("utf-8")
                     self.send_response(200)
@@ -369,6 +379,9 @@ class BrainDashboardServer:
                     with parent._lock:
                         st = dict(parent._state)
                     self._send_json(200, AuditChecklistV1().run_audit(st))
+                elif self.path == "/api/copilot/mcw1":
+                    res = MCW1Runner(on_backlog=parent.on_mcw1_backlog).run()
+                    self._send_json(200, res)
                 else:
                     self.send_response(404)
                     self.end_headers()

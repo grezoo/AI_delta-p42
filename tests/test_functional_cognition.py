@@ -715,3 +715,16 @@ def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     )
     ev2 = c2["evaluation"]
     assert ev2["errors"] or ev2["uncertainties"] or ev2["missed_opportunities"]
+
+
+def test_mcw1_five_pass_conditions(tmp_path):
+    """MCW-1 two-box world swap at step 50 must pass all 5 cognitive conditions."""
+    from nursery.mcw1_protocol import MCW1Runner
+
+    backlog_items = []
+    res = MCW1Runner(on_backlog=lambda item: backlog_items.append(item)).run()
+    assert res["overall"] == "PASS"
+    assert len(res["pass_flags"]) == 5
+    assert all(res["pass_flags"].values())
+    assert res["performance_after_switch"] >= 0.75
+    assert len(backlog_items) == 1
