@@ -1017,7 +1017,7 @@ class SovereignBrain:
                     {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 mondatban (személy, tárgyak, fények), költői képek nélkül."},
                     {"role": "user", "content": content},
                 ]
-                while self._cortex_running and (time.time() - getattr(self, "_last_human_chat_time", 0.0)) < 8.0:
+                while self._cortex_running and (time.perf_counter() - getattr(self, "_last_human_chat_time", 0.0)) < 8.0:
                     time.sleep(0.25)
                 t0 = time.perf_counter()
                 with self.gpu_arbiter.slot("VLM"):
@@ -1054,6 +1054,7 @@ class SovereignBrain:
                             shield_threshold=0.50,
                         )
             except Exception as exc:
+                print(f"[VisualCortex ERROR] {exc}", flush=True)
                 logger.warning(f"VisualCortex error: {exc}")
 
     def _foraging_loop(self) -> None:
