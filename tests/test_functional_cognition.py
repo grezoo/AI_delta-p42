@@ -1043,3 +1043,42 @@ def test_face_memory_prefers_named_person_and_lower_threshold(tmp_path):
     crop2 = np.clip(crop1.astype(np.int16) + 15, 0, 255).astype(np.uint8)
     matched = fm.identify_or_register(crop2)
     assert matched.startswith("Fejlesztő")
+
+
+def test_visual_empathy_and_face_emotion_persistence(tmp_path):
+    """Visual perception of facial mood feeds EQ guidance into sensory branch and saves via face_emotion_fn."""
+    from nursery.dp42_brain import SovereignBrain
+
+    saved_emotions = []
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+        face_emotion_fn=lambda p, e: saved_emotions.append((p, e)),
+    )
+    brain._recognized_person = "Grezó (0.91)"
+    brain._visual_percept = "A kamerán látom: Grezó fáradt és feszült arckifejezéssel néz."
+    seen_msgs = []
+
+    class _MockLLM:
+        def create_chat_completion(self, messages, **kwargs):
+            seen_msgs.append(messages)
+            return {"choices": [{"message": {"content": "Szia Grezó, látom kicsit fáradt vagy, vegyük lazábban."}}]}
+
+    brain._llm = _MockLLM()
+    brain._process_cortex_request({
+        "reason": "visual_salience",
+        "text_input": None,
+        "pred_error": 0.3,
+        "theta_deg": 0.0,
+        "delta_p": 0.2,
+        "thalamus_delta": 0.1,
+        "g_agc": 1.0,
+        "selected_action": "observe",
+        "maslow_v": brain._last_maslow_v.copy(),
+    })
+    assert len(seen_msgs) >= 1
+    assert "nyugodt, empatikus" in seen_msgs[0][0]["content"]
+    assert saved_emotions and saved_emotions[0][0] == "Grezó (0.91)"

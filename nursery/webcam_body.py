@@ -302,6 +302,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
         enable_vlm=not no_vlm,
         enable_external_advisors=True,
         face_rename_fn=_rename_face_hook,
+        face_emotion_fn=face_mem.record_emotion,
     )
     if hasattr(brain, "teacher_exam"):
         brain.teacher_exam.audit_provider = lambda: getattr(brain, "_last_audit_res", {})

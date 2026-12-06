@@ -6,8 +6,8 @@ from collections import deque
 import re
 from typing import Deque, Tuple
 
-_POS_WORDS = ("köszön", "szuper", "jó", "ügyes", "remek", "kíváncsi", "örül", "szeret", "szép", "érdekes", "brávó", "kiváló")
-_NEG_WORDS = ("szar", "rossz", "hiba", "elbasz", "ideges", "fáj", "szomorú", "unom", "harag", "baj", "lassú", "dühös")
+_POS_WORDS = ("köszön", "szuper", "jó", "ügyes", "remek", "kíváncsi", "örül", "szeret", "szép", "érdekes", "brávó", "kiváló", "mosoly", "vidám", "barátság")
+_NEG_WORDS = ("szar", "rossz", "hiba", "elbasz", "ideges", "fáj", "szomorú", "unom", "harag", "baj", "lassú", "dühös", "fáradt", "kimerült", "feszült", "morcos", "aggód")
 _URGENT_WORDS = ("gyors", "azonnal", "figyelj", "miért", "segíts", "fontos", "stop")
 _NEGATORS = frozenset({"nem", "ne", "sem", "nincs", "soha"})
 

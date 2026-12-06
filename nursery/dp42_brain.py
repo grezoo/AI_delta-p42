@@ -175,6 +175,7 @@ class SovereignBrain:
         identity_path: Optional[Path] = None,
         enable_external_advisors: bool = False,
         face_rename_fn: Optional[Callable[[str, str], Optional[str]]] = None,
+        face_emotion_fn: Optional[Callable[[str, str], None]] = None,
     ) -> None:
         self._lock = threading.RLock()
         self._start_perf = time.perf_counter()
@@ -434,6 +435,7 @@ class SovereignBrain:
         self._visual_thread: Optional[threading.Thread] = None
         self._skill_thread: Optional[threading.Thread] = None
         self._face_rename_fn = face_rename_fn
+        self._face_emotion_fn = face_emotion_fn
         self._last_name_ask_ts: float = 0.0
         self._last_auto_skill_ts: float = time.perf_counter()
         self._last_evolution_blocker: str = "none"
@@ -1251,7 +1253,7 @@ class SovereignBrain:
                         pil_frames.append(p)
                 content = [{"type": "image", "image": p} for p in pil_frames]
                 focus_hint = " (Mozgo reszlet foka)" if fovea_box is not None else ""
-                content.append({"type": "text", "text": f"Kezdd igy: A kameran latom es roviden nevezd meg a szemelyt vagy targyat{focus_hint}! Ne hasznalj idezojelet."})
+                content.append({"type": "text", "text": f"Kezdd igy: A kameran latom es roviden nevezd meg a szemelyt, az arckifejezeset/hangulatat (pl. nyugodt, mosolygo, faradt, feszult) vagy targyat{focus_hint}! Ne hasznalj idezojelet."})
                 msgs = [
                     {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 rövid mondatban (személy, tárgyak, fények)."},
                     {"role": "user", "content": content},
@@ -1748,12 +1750,18 @@ class SovereignBrain:
                 recalled = self.recall_episodes(text_in or forg or vis_raw, top_k=2)
                 recall_str = " | ".join(recalled) or "nincs"
                 hybrid_str = mem_bundle.format_prompt_block() or recall_str
-                emo_label, emo_val = analyze_partner_emotion(text_in)
+                emo_source_txt = text_in if reason == "text_input" else (vis_raw or text_in)
+                emo_label, emo_val = analyze_partner_emotion(emo_source_txt)
                 hu_nlp = analyze_hungarian_text(text_in)
                 if text_in:
                     self.vocab_learner.learn_from_text(text_in, source="dialogue")
                 learned_str = ", ".join(self.vocab_learner.get_recent_learned(4)) or "nincs"
                 eq_line = self.emotion_tracker.format_eq_guidance(self._recognized_person, emo_label, emo_val)
+                if self._face_emotion_fn is not None and not self._is_unnamed_person(self._recognized_person) and emo_label not in ("semleges", "nyugodt"):
+                    try:
+                        self._face_emotion_fn(self._recognized_person, emo_label)
+                    except Exception:
+                        pass
                 avoid_all = list(dict.fromkeys(mem_bundle.avoid_keys + self.self_reflection.get_avoid_keys()))
                 plan_line = self.causal_planner.build_plan(
                     goal,
@@ -1828,15 +1836,16 @@ class SovereignBrain:
                         "FELADATOD: Félreteszel minden háttértanulmányt (AGI/GitHub/kutatás), és CSAK arra koncentrálsz, ami most előtted történik.\n"
                         "1. Döntsd el: érdekes/fontos-e ez (pl. ember van előtted, mozog, beszél, új tárgy van), vagy lényegtelen zaj?\n"
                         "2. Ha LÉNYEGTELEN zaj: írj pontosan annyit: LÉNYEGTELEN.\n"
-                        "3. Ha ÉRDEKES (pl. ember van előtted): szólítsd meg természetesen, barátságosan magyarul 1-2 mondatban (köszönj, reagálj arra, amit látsz/hallasz, és kérdezz rá ki ő vagy mit csinál, hogy megismerd és el tudd menteni!). TILOS AGI-ról vagy kutatásról beszélni!"
+                        "3. Ha ÉRDEKES (pl. ember van előtted): szólítsd meg természetesen, barátságosan magyarul 1-2 mondatban (köszönj, reagálj arra, amit látsz/hallasz, és kérdezz rá ki ő vagy mit csinál, hogy megismerd és el tudd menteni!). TILOS AGI-ról vagy kutatásról beszélni!\n"
+                        f"4. Empatikusan alkalmazkodj a partner érzelmi állapotához: {eq_line}"
                     )
                     obs_txt = vis_raw or text_in or "mozgás a kamerán"
                     usr_msg = (
                         f"[ÉRZÉKELÉS ({reason})]\n"
                         f"[Látás: {obs_txt[:240]}]\n"
-                        f"[Partner: {partner_disp} | Arcok: {faces_now}]\n"
+                        f"[Partner: {partner_disp} | Arcok: {faces_now} | {eq_line}]\n"
                         f"[Memória róla: {recall_str[:160]}]\n"
-                        "Döntsd el, érdekes-e, és reagálj közvetlenül arra, ami előtted történik!"
+                        "Döntsd el, érdekes-e, és reagálj empatikusan közvetlenül arra, ami előtted történik!"
                     )
                 else:
                     sys_msg = (
