@@ -105,7 +105,7 @@ def run(context: dict) -> dict:
             "- CSAK azt a modult importáld a fenti listából, amelyet a `run()` ténylegesen használ is (ne másolj be felesleges importokat!).\n"
             "- SZIGORÚAN TILOS bármilyen más modul vagy dinamikus builtin (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, socket, urllib, eval, exec, compile, open, getattr, setattr, __import__; és még szöveges listákban/kommentekben se írd le a 'subprocess', 'user data', 'login data' szavakat!). Kód-/szintaxis-elemzéshez is tiszta `re` és sztring/sor-elemzést használj `ast`/`compile` nélkül!\n"
             "- Kötelező: `SKILL_META = {'name': ..., 'description': ...}` és `def run(context: dict) -> dict`.\n"
-            "- FONTOS: A visszatérő `dict` MINDIG tartalmazza az `'ok': True` kulcsot, és `context.get(...)` alapértelmezést használj, hogy üres `{}` bemenet se dobjon hibát!\n"
+            "- FONTOS: A `run(context)` valóban dolgozza fel a `context` bemenetet (pl. `obs_a`, `obs_b`, `text`, `query`, `items`, `values`), és adjon vissza tartalmas, a feladathoz illő számított eredménykulcsokat az `'ok': True` mellett! Üres `{}` bemeneten is fusson le hiba nélkül.\n"
             "- CSAK egyetlen ```python ... ``` kódblokkot írj, magyarázat nélkül!\n"
             f"Cél: {goal}\nSkill ID: {skill_id}\n"
         )
@@ -212,11 +212,23 @@ def run(context: dict) -> dict:
 
         tcs = test_cases or [
             SkillTestCase(
-                name="numeric_text_smoke",
-                input_context={"query": goal[:60], "values": [1.0, 2.0, 3.0]},
+                name="empty_context_resilience",
+                input_context={},
                 expected_keys=["ok"],
                 expected_ok=True,
-            )
+            ),
+            SkillTestCase(
+                name="domain_context_smoke",
+                input_context={
+                    "query": goal[:60],
+                    "text": goal[:80],
+                    "values": [1.0, 2.0, 3.0],
+                    "obs_a": ["alpha", "beta"],
+                    "obs_b": ["alpha", "gamma"],
+                },
+                expected_keys=["ok"],
+                expected_ok=True,
+            ),
         ]
 
         last_err = ""
@@ -243,6 +255,11 @@ def run(context: dict) -> dict:
                 last_report = SandboxReport(passed=False, error_signature=last_err)
                 break
             rep = self.sandbox.verify_and_run(code, test_cases=tcs, include_robustness_probe=True)
+            if rep.passed and test_cases is None and self.cortex_generate_fn is not None:
+                if "Onallo szerszam:" in code and "statistics.pstdev" in code:
+                    rep = SandboxReport(passed=False, error_signature="boilerplate_template_rejected")
+                elif len(rep.test_results) >= 2 and rep.test_results[0].get("output") == rep.test_results[1].get("output"):
+                    rep = SandboxReport(passed=False, error_signature="constant_stub_ignores_context")
             last_report = rep
             if rep.passed:
                 ok_reg, reg_msg = self.registry.register_skill(
