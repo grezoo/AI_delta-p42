@@ -507,6 +507,57 @@ class SovereignBrain:
         except Exception:
             return ""
 
+    def respond_to_bridge(self, text: str, session: str = "copilot", mode: str = "message") -> Dict[str, Any]:
+        """Synchronous external Copilot/LLM bridge endpoint: answers directly and updates internal state."""
+        clean = (text or "").strip()[:1200]
+        if not clean:
+            return {"reply": "", "answer": "", "thought": self._latest_thought, "reasoning": "", "confidence": 0.0, "state_version": self._tick}
+        with self._lock:
+            self._last_human_chat_time = time.time()
+            id_snap = self.identity.snapshot() if hasattr(self, "identity") else {}
+            exp_snap = self.experiment_lab.get_summary() if hasattr(self, "experiment_lab") else {}
+            mem_count = self.semantic_store.count() if hasattr(self, "semantic_store") else 0
+        sys_p = (
+            f"Te ΔP-42 vagy (identitás: {id_snap.get('stage', 'ALKOTO')}, memória: {mem_count}, "
+            f"kísérleti fázis: {exp_snap.get('stage', 'STANDARD_COGNITIVE')}). "
+            f"Külső vizsgáztató ({session}) tesztel téged. Adj világos, ok-okozati, őszinte magyar választ! "
+            "Ha kihívást/feladatot kapsz, vezesd le lépésről lépésre a következtetést."
+        )
+        reply_txt = ""
+        conf = 0.78
+        if self._llm is not None:
+            try:
+                with self._llm_lock_ctx(high_priority=True):
+                    resp = self._llm.create_chat_completion(
+                        messages=[
+                            {"role": "system", "content": "/no_think\n" + sys_p},
+                            {"role": "user", "content": "/no_think\n" + clean},
+                        ],
+                        max_tokens=420,
+                        temperature=0.25,
+                    )
+                reply_txt = re.sub(r"<think>[\s\S]*?</think>", "", resp["choices"][0]["message"]["content"], flags=re.IGNORECASE).strip()
+                conf = 0.86 if reply_txt else 0.3
+            except Exception as exc:
+                reply_txt = f"[Helyi LLM hiba: {exc}]"
+                conf = 0.2
+        else:
+            reply_txt = f"ΔP-42 offline válasz ({session}): feldolgozva -> {clean[:120]}"
+            conf = 0.55
+
+        with self._lock:
+            self._latest_thought = f"[{session.upper()} {mode.upper()}] Kérdés: {clean[:100]} -> Válasz: {reply_txt[:220]}"
+            ver = int(self._tick)
+        self._publish_packet("CopilotBridge", "PFC", f"{session}: {clean[:80]}", salience=0.80)
+        return {
+            "reply": reply_txt,
+            "answer": reply_txt,
+            "thought": self._latest_thought,
+            "reasoning": reply_txt,
+            "confidence": round(conf, 2),
+            "state_version": ver,
+        }
+
     def _pick_autonomous_skill_goal(self) -> str:
         """Synthesizes a novel Python tool goal purely from live missions, gaps, critiques, blockers, and discoveries."""
         active_m = self.mission_engine.get_active_mission()

@@ -369,3 +369,60 @@ def run(context: dict) -> dict:
     assert r2.score == 1.0
     assert all(lab.cognitive_profile.values())
     assert lab.stage == "KNOWN_FRONTIER"
+
+
+def test_copilot_bridge_http_endpoints_and_docs(tmp_path):
+    """End-to-end HTTP test of /api/copilot/ping, /state, /message, /challenge, and /copilot-docs."""
+    import json
+    import urllib.request
+    from nursery.brain_dashboard import BrainDashboardServer
+    from nursery.dp42_brain import SovereignBrain
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    dash = BrainDashboardServer(
+        port=0,
+        on_copilot_message=lambda sess, msg: brain.respond_to_bridge(msg, session=sess, mode="message"),
+        on_copilot_challenge=lambda sess, ch: brain.respond_to_bridge(ch, session=sess, mode="challenge"),
+    )
+    dash.update_state({"tick": 42, "identity": {"stage": "ALKOTO"}, "hybrid_memory": {"semantic": 5}, "experiment_lab": {"stage": "STANDARD_COGNITIVE"}})
+    port = dash.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/copilot/ping", timeout=3) as r:
+            ping = json.loads(r.read().decode("utf-8"))
+        assert ping["ok"] is True and ping["tick"] == 42
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/copilot/state", timeout=3) as r:
+            st = json.loads(r.read().decode("utf-8"))
+        assert st["identity"]["stage"] == "ALKOTO" and st["memory"]["semantic"] == 5
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/copilot-docs", timeout=3) as r:
+            html = r.read().decode("utf-8")
+        assert "/api/copilot/message" in html and "/api/copilot/challenge" in html
+
+        req1 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/copilot/message",
+            data=json.dumps({"session": "copilot", "message": "Szia P42!"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req1, timeout=3) as r:
+            mres = json.loads(r.read().decode("utf-8"))
+        assert "reply" in mres and "thought" in mres and mres["confidence"] > 0
+
+        req2 = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/copilot/challenge",
+            data=json.dumps({"session": "copilot", "challenge": "Harom kapcsolo feladvany"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req2, timeout=3) as r:
+            cres = json.loads(r.read().decode("utf-8"))
+        assert "answer" in cres and "reasoning" in cres and cres["confidence"] > 0
+    finally:
+        dash.stop()

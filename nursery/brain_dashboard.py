@@ -13,7 +13,7 @@ _HTML = """<!doctype html>
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{background:#111a27;padding:12px;border-radius:8px;border:1px solid #1e293b;min-width:0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;margin:8px 0;font-size:13px;line-height:1.45}
 input,button{padding:8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff;cursor:pointer}</style></head>
-<body><h2>ΔP-42 V2 Szuverén Kognitív Mag</h2>
+<body><h2>ΔP-42 V2 Szuverén Kognitív Mag <a href="/copilot-docs" target="_blank" style="font-size:13px;color:#38bdf8;margin-left:12px">Copilot Bridge API Docs</a></h2>
 <div class="grid"><div class="card"><img src="/api/cam.jpg" id="cam" style="width:100%;max-height:320px;object-fit:contain;border-radius:6px;margin-bottom:8px;background:#000"><pre id="tele">Betöltés...</pre></div>
 <div class="card"><div><input id="msg" placeholder="Üzenet P42-nek... (Enter)" onkeydown="if(event.key==='Enter')send()" style="width:72%"><button onclick="send()">Küldés</button></div>
 <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button onclick="taste(1,0,0,0,0)">Édes</button><button onclick="taste(0,1,0,0,0)">Sós</button><button onclick="taste(0,0,1,0,0)">Savanyú</button><button onclick="taste(0,0,0,1,0)">Keserű</button><button onclick="taste(0,0,0,0,1)">Umami</button></div>
@@ -43,15 +43,41 @@ await fetch('/api/topic',{method:'POST',headers:{'Content-Type':'application/jso
 poll();
 </script></body></html>"""
 
+_COPILOT_DOCS_HTML = """<!doctype html>
+<html lang="hu"><head><meta charset="utf-8"><title>ΔP-42 Copilot Bridge API</title>
+<style>body{background:#0b111a;color:#e2e8f0;font-family:system-ui;max-width:900px;margin:24px auto;padding:0 16px;line-height:1.55}
+code,pre{background:#111a27;border:1px solid #1e293b;border-radius:6px;padding:10px;display:block;overflow-x:auto;color:#7dd3fc}
+h2,h3{color:#38bdf8} .ep{border-left:3px solid #38bdf8;padding-left:12px;margin:18px 0}</style></head>
+<body>
+<h1>ΔP-42 Copilot Bridge REST API</h1>
+<p>Szabványos REST interfész külső LLM-ek (Copilot, Agentek) számára többkörös dialógushoz, vakteszteléshez és belső állapot-ellenőrzéshez.</p>
+<div class="ep"><h3>GET /api/copilot/ping</h3><p>Szerver és élő ciklus ellenőrzése.</p><pre>{"ok": true, "service": "dp42-copilot-bridge", "tick": 123, "stage": "STANDARD_COGNITIVE"}</pre></div>
+<div class="ep"><h3>GET /api/copilot/state</h3><p>Identitás, célok, memória, aktuális fókusz és kognitív profil lekérdezése.</p><pre>{"identity": {...}, "goals": {...}, "memory": {...}, "current_focus": {...}, "experiment_lab": {...}, "state_version": 123}</pre></div>
+<div class="ep"><h3>POST /api/copilot/message</h3><p>Többkörös párbeszéd közvetlen belső gondolattal.</p><pre>Kérés: {"session": "copilot", "message": "Szia ΔP-42!"}\nVálasz: {"reply": "...", "thought": "...", "confidence": 0.86, "state_version": 123}</pre></div>
+<div class="ep"><h3>POST /api/copilot/challenge</h3><p>Vakteszt / logikai vagy AGI-kihívás futtatása.</p><pre>Kérés: {"session": "copilot", "challenge": "Van három kapcsoló..."}\nVálasz: {"answer": "...", "reasoning": "...", "confidence": 0.86}</pre></div>
+</body></html>"""
+
 
 class BrainDashboardServer:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8742, on_say: Optional[Callable[[str], None]] = None, on_taste: Optional[Callable[[list], None]] = None, on_topic: Optional[Callable[[str], None]] = None, on_mission: Optional[Callable[[Dict[str, Any]], None]] = None) -> None:
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8742,
+        on_say: Optional[Callable[[str], None]] = None,
+        on_taste: Optional[Callable[[list], None]] = None,
+        on_topic: Optional[Callable[[str], None]] = None,
+        on_mission: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_copilot_message: Optional[Callable[[str, str], Dict[str, Any]]] = None,
+        on_copilot_challenge: Optional[Callable[[str, str], Dict[str, Any]]] = None,
+    ) -> None:
         self.host = host
         self.port = int(port)
         self.on_say = on_say
         self.on_taste = on_taste
         self.on_topic = on_topic
         self.on_mission = on_mission
+        self.on_copilot_message = on_copilot_message
+        self.on_copilot_challenge = on_copilot_challenge
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
@@ -71,12 +97,60 @@ class BrainDashboardServer:
             def log_message(self, format: str, *args: Any) -> None:
                 return
 
+            def _send_json(self, code: int, payload: Dict[str, Any]) -> None:
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_OPTIONS(self) -> None:
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.end_headers()
+
             def do_GET(self) -> None:
                 if self.path == "/api/state":
                     with parent._lock:
-                        body = json.dumps(parent._state, ensure_ascii=False).encode("utf-8")
+                        st = dict(parent._state)
+                    self._send_json(200, st)
+                elif self.path == "/api/copilot/ping":
+                    with parent._lock:
+                        st = dict(parent._state)
+                    self._send_json(200, {
+                        "ok": True,
+                        "service": "dp42-copilot-bridge",
+                        "tick": st.get("tick"),
+                        "stage": (st.get("experiment_lab") or {}).get("stage", "unknown"),
+                    })
+                elif self.path == "/api/copilot/state":
+                    with parent._lock:
+                        st = dict(parent._state)
+                    self._send_json(200, {
+                        "identity": st.get("identity", {}),
+                        "goals": {
+                            "active_goal": st.get("active_goal"),
+                            "active_topic": st.get("active_topic"),
+                            "missions": st.get("missions"),
+                        },
+                        "memory": st.get("hybrid_memory", {}),
+                        "current_focus": {
+                            "working_memory": st.get("working_memory"),
+                            "latest_thought": st.get("latest_thought"),
+                            "cortex_status": st.get("cortex_status"),
+                        },
+                        "experiment_lab": st.get("experiment_lab", {}),
+                        "state_version": st.get("tick", 0),
+                    })
+                elif self.path in ("/copilot-docs", "/api/copilot/docs"):
+                    body = _COPILOT_DOCS_HTML.encode("utf-8")
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
                     self.wfile.write(body)
                 elif self.path.startswith("/api/cam.jpg"):
@@ -139,10 +213,45 @@ class BrainDashboardServer:
                 elif self.path == "/api/mission":
                     if parent.on_mission:
                         parent.on_mission(data)
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.end_headers()
-                    self.wfile.write(b'{"ok":true}')
+                    self._send_json(200, {"ok": True})
+                elif self.path == "/api/copilot/message":
+                    session = str(data.get("session", "copilot") or "copilot")
+                    msg = str(data.get("message", "")).strip()
+                    if parent.on_copilot_message:
+                        res = parent.on_copilot_message(session, msg)
+                    else:
+                        if msg and parent.on_say:
+                            parent.on_say(msg)
+                        with parent._lock:
+                            st = dict(parent._state)
+                        res = {
+                            "reply": st.get("latest_thought", ""),
+                            "thought": st.get("latest_thought", ""),
+                            "confidence": 0.65,
+                            "state_version": st.get("tick", 0),
+                        }
+                    self._send_json(200, {
+                        "reply": res.get("reply", ""),
+                        "thought": res.get("thought", ""),
+                        "confidence": res.get("confidence", 0.5),
+                        "state_version": res.get("state_version", 0),
+                    })
+                elif self.path == "/api/copilot/challenge":
+                    session = str(data.get("session", "copilot") or "copilot")
+                    challenge = str(data.get("challenge", data.get("message", ""))).strip()
+                    if parent.on_copilot_challenge:
+                        res = parent.on_copilot_challenge(session, challenge)
+                    else:
+                        res = {
+                            "answer": f"Offline challenge queued: {challenge[:100]}",
+                            "reasoning": "",
+                            "confidence": 0.5,
+                        }
+                    self._send_json(200, {
+                        "answer": res.get("answer", res.get("reply", "")),
+                        "reasoning": res.get("reasoning", res.get("thought", "")),
+                        "confidence": res.get("confidence", 0.5),
+                    })
                 else:
                     self.send_response(404)
                     self.end_headers()
