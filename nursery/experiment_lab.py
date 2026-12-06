@@ -379,7 +379,7 @@ class AGIExperimentLab:
                 f"Olvasmány: {reading_context[:300]}\n"
                 f"Jelenlegi legjobb kód:\n```python\n{self.best_code[:900]}\n```\n"
                 "FELADAT: Ne foglalkozz AGI-veszélyekkel vagy elméleti korlátokkal — bátran, mérnöki fókusszal javítsd a kódot! "
-                "Mondd meg röviden, miért bukott el a fenti eseteken, és írj egy javított, stdlib-only "
+                "Írj TÖMÖR (max 65 soros, docstring/komment nélküli) stdlib-only "
                 "`def run(context: dict) -> dict` Python megoldást (TILOS konstans példalistát beégetni, a `context` kulcsaiból számolj!):\n"
                 "- Mindig legyen `'ok': True` a dictben (NE `'status': 'success'`).\n"
                 f"{stage_specs}"

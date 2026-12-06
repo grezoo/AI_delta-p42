@@ -217,7 +217,7 @@ class GrokAdvisor:
                 {
                     "model": self.model,
                     "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": 1200,
+                    "max_tokens": 2400,
                     "temperature": 0.2,
                 },
                 headers={"Authorization": f"Bearer {key}"},
