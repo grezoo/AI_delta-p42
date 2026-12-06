@@ -389,6 +389,7 @@ def test_copilot_bridge_http_endpoints_and_docs(tmp_path):
         port=0,
         on_copilot_message=lambda sess, msg: brain.respond_to_bridge(msg, session=sess, mode="message"),
         on_copilot_challenge=lambda sess, ch: brain.respond_to_bridge(ch, session=sess, mode="challenge"),
+        transcript_path=tmp_path / "copilot_transcript.jsonl",
     )
     dash.update_state({"tick": 42, "identity": {"stage": "ALKOTO"}, "hybrid_memory": {"semantic": 5}, "experiment_lab": {"stage": "STANDARD_COGNITIVE"}})
     port = dash.start()
@@ -424,5 +425,13 @@ def test_copilot_bridge_http_endpoints_and_docs(tmp_path):
         with urllib.request.urlopen(req2, timeout=3) as r:
             cres = json.loads(r.read().decode("utf-8"))
         assert "answer" in cres and "reasoning" in cres and cres["confidence"] > 0
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/copilot/selftest", timeout=3) as r:
+            st_res = json.loads(r.read().decode("utf-8"))
+        assert st_res["ok"] is True and len(st_res["challenge_id"]) == 8
+
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/copilot/transcript", timeout=3) as r:
+            tr_res = json.loads(r.read().decode("utf-8"))
+        assert tr_res["ok"] is True and tr_res["count"] == 3
     finally:
         dash.stop()

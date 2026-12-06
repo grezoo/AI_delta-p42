@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
 import threading
-from typing import Any, Callable, Dict, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional
+import uuid
 
 _HTML = """<!doctype html>
 <html lang="hu"><head><meta charset="utf-8"><title>ΔP-42 V2 Live</title>
@@ -55,6 +58,8 @@ h2,h3{color:#38bdf8} .ep{border-left:3px solid #38bdf8;padding-left:12px;margin:
 <div class="ep"><h3>GET /api/copilot/state</h3><p>Identitás, célok, memória, aktuális fókusz és kognitív profil lekérdezése.</p><pre>{"identity": {...}, "goals": {...}, "memory": {...}, "current_focus": {...}, "experiment_lab": {...}, "state_version": 123}</pre></div>
 <div class="ep"><h3>POST /api/copilot/message</h3><p>Többkörös párbeszéd közvetlen belső gondolattal.</p><pre>Kérés: {"session": "copilot", "message": "Szia ΔP-42!"}\nVálasz: {"reply": "...", "thought": "...", "confidence": 0.86, "state_version": 123}</pre></div>
 <div class="ep"><h3>POST /api/copilot/challenge</h3><p>Vakteszt / logikai vagy AGI-kihívás futtatása.</p><pre>Kérés: {"session": "copilot", "challenge": "Van három kapcsoló..."}\nVálasz: {"answer": "...", "reasoning": "...", "confidence": 0.86}</pre></div>
+<div class="ep"><h3>GET /api/copilot/selftest</h3><p>Egyedi challenge ID generálása és memóriába mentése többkörös konzisztencia-teszthez.</p><pre>{"ok": true, "challenge_id": "a1b2c3d4", "challenge": "...", "state_version": 123}</pre></div>
+<div class="ep"><h3>GET /api/copilot/transcript</h3><p>Minden Copilot session üzenet, válasz és belső állapotváltozás naplója.</p><pre>{"ok": true, "count": 3, "entries": [...]}</pre></div>
 </body></html>"""
 
 
@@ -69,6 +74,7 @@ class BrainDashboardServer:
         on_mission: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_copilot_message: Optional[Callable[[str, str], Dict[str, Any]]] = None,
         on_copilot_challenge: Optional[Callable[[str, str], Dict[str, Any]]] = None,
+        transcript_path: Optional[Path] = None,
     ) -> None:
         self.host = host
         self.port = int(port)
@@ -81,8 +87,33 @@ class BrainDashboardServer:
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
+        self._transcript_path = Path(transcript_path) if transcript_path else Path("data/memory/copilot_transcript.jsonl")
+        self._copilot_transcript: List[Dict[str, Any]] = []
+        self._load_transcript()
         self._server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
+
+    def _load_transcript(self) -> None:
+        if not self._transcript_path.exists():
+            return
+        try:
+            lines = self._transcript_path.read_text(encoding="utf-8", errors="replace").splitlines()[-50:]
+            for ln in lines:
+                if ln.strip():
+                    self._copilot_transcript.append(json.loads(ln))
+        except Exception:
+            pass
+
+    def _record_transcript(self, entry: Dict[str, Any]) -> None:
+        with self._lock:
+            self._copilot_transcript.append(entry)
+            self._copilot_transcript = self._copilot_transcript[-100:]
+        try:
+            self._transcript_path.parent.mkdir(parents=True, exist_ok=True)
+            with self._transcript_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
 
     def update_state(self, state: Dict[str, Any], cam_jpeg: Optional[bytes] = None) -> None:
         with self._lock:
@@ -153,6 +184,38 @@ class BrainDashboardServer:
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.end_headers()
                     self.wfile.write(body)
+                elif self.path == "/api/copilot/selftest":
+                    cid = uuid.uuid4().hex[:8]
+                    with parent._lock:
+                        st = dict(parent._state)
+                    challenge_txt = f"[SELFTEST:{cid}] Jegyezd meg ezt az egyedi azonosítót ({cid}) és válaszolj: mi az aktuális kísérleti fázisod és miért?"
+                    if parent.on_copilot_challenge:
+                        res = parent.on_copilot_challenge("copilot_selftest", challenge_txt)
+                    else:
+                        res = {"answer": f"Stored {cid}", "reasoning": "", "confidence": 0.6}
+                    entry = {
+                        "ts": time.time(),
+                        "session": "copilot_selftest",
+                        "mode": "selftest",
+                        "challenge_id": cid,
+                        "input": challenge_txt,
+                        "output": res.get("answer", ""),
+                        "thought": res.get("reasoning", ""),
+                        "confidence": res.get("confidence", 0.6),
+                        "state_version": st.get("tick", 0),
+                    }
+                    parent._record_transcript(entry)
+                    self._send_json(200, {
+                        "ok": True,
+                        "challenge_id": cid,
+                        "challenge": challenge_txt,
+                        "answer": res.get("answer", ""),
+                        "state_version": st.get("tick", 0),
+                    })
+                elif self.path == "/api/copilot/transcript":
+                    with parent._lock:
+                        entries = list(parent._copilot_transcript)
+                    self._send_json(200, {"ok": True, "count": len(entries), "entries": entries})
                 elif self.path.startswith("/api/cam.jpg"):
                     with parent._lock:
                         img = parent._cam_jpg
@@ -230,12 +293,23 @@ class BrainDashboardServer:
                             "confidence": 0.65,
                             "state_version": st.get("tick", 0),
                         }
-                    self._send_json(200, {
+                    out_payload = {
                         "reply": res.get("reply", ""),
                         "thought": res.get("thought", ""),
                         "confidence": res.get("confidence", 0.5),
                         "state_version": res.get("state_version", 0),
+                    }
+                    parent._record_transcript({
+                        "ts": time.time(),
+                        "session": session,
+                        "mode": "message",
+                        "input": msg,
+                        "output": out_payload["reply"],
+                        "thought": out_payload["thought"],
+                        "confidence": out_payload["confidence"],
+                        "state_version": out_payload["state_version"],
                     })
+                    self._send_json(200, out_payload)
                 elif self.path == "/api/copilot/challenge":
                     session = str(data.get("session", "copilot") or "copilot")
                     challenge = str(data.get("challenge", data.get("message", ""))).strip()
@@ -247,11 +321,22 @@ class BrainDashboardServer:
                             "reasoning": "",
                             "confidence": 0.5,
                         }
-                    self._send_json(200, {
+                    out_payload = {
                         "answer": res.get("answer", res.get("reply", "")),
                         "reasoning": res.get("reasoning", res.get("thought", "")),
                         "confidence": res.get("confidence", 0.5),
+                    }
+                    parent._record_transcript({
+                        "ts": time.time(),
+                        "session": session,
+                        "mode": "challenge",
+                        "input": challenge,
+                        "output": out_payload["answer"],
+                        "thought": out_payload["reasoning"],
+                        "confidence": out_payload["confidence"],
+                        "state_version": res.get("state_version", 0),
                     })
+                    self._send_json(200, out_payload)
                 else:
                     self.send_response(404)
                     self.end_headers()
