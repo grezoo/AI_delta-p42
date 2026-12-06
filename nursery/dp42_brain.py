@@ -283,6 +283,7 @@ class SovereignBrain:
         self._last_audit_res: Dict[str, Any] = {}
         self._research_calls_count: int = 0
         self._blocked_research_count: int = 0
+        self._last_repair_ts: float = 0.0
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.v4_lifecycle = V4LifecycleManager(state_path=eff_mem_dir / "v4_lifecycle.json")
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
@@ -1456,8 +1457,39 @@ class SovereignBrain:
         res = self.epistemic_forager.search_web_direct(query)
         return str((res[0].get("summary", "") if isinstance(res, list) and res else "") or "")
 
-    def _run_epistemic_search(self, query: str, force: bool = False) -> None:
-        if not force and (self._repair_mode or not self._research_allowed):
+    def _run_autonomous_repair_cycle(self) -> Dict[str, Any]:
+        """Autonomous FAIL -> Hypothesis -> Experiment -> Measurement -> PASS loop (no web search)."""
+        from nursery.mcw1_protocol import MCW1Runner
+
+        self._last_repair_ts = time.perf_counter()
+        mcw_res = MCW1Runner(on_backlog=lambda it: self.v3_pipeline.backlog.add_item(**it)).run()
+        mcw_score = float(mcw_res.get("performance_after_switch", 0.0) or 0.0)
+        mcw_pass = str(mcw_res.get("overall", "FAIL")) == "PASS"
+
+        exp_rec = self.experiment_lab.run_iteration(
+            epistemic_query="internal_repair_mcw1",
+            epistemic_summary=f"MCW1={mcw_res.get('overall')} after_switch={mcw_score}",
+        )
+        self._untested_forage_count = 0
+
+        combined_score = mcw_score if mcw_pass else round((mcw_score + float(exp_rec.score)) / 2.0, 3)
+        cur_ev = self.curiosity_engine.acquire_from_experiment(
+            entity="adaptiv szabalykovetes",
+            summary=f"MCW-1 es ExperimentLab ellenproba: after_switch={mcw_score}, exp={exp_rec.score:.2f}",
+            measured_score=combined_score,
+        )
+        knowledge_gain = max(0.0, float(cur_ev.get("gap_before", 0.0) or 0.0) - float(cur_ev.get("gap_after", 0.0) or 0.0))
+        cap_gain = combined_score if mcw_pass else 0.0
+        roi_res = self.record_research_roi(
+            research_id=f"repair_{self._tick}",
+            knowledge_gain=knowledge_gain,
+            capability_gain=cap_gain,
+            audit_impact=0.2 if cur_ev.get("validated") else 0.0,
+        )
+        return {"mcw1": mcw_res, "curiosity": cur_ev, "roi": roi_res}
+
+    def _run_epistemic_search(self, query: str, force: bool = False, human_override: bool = False) -> None:
+        if not human_override and (self._repair_mode or not self._research_allowed):
             self._blocked_research_count += 1
             return
         now = time.perf_counter()
@@ -2661,6 +2693,11 @@ class SovereignBrain:
                         self._foraging_queue.put_nowait(("__BORED__", False))
                     except queue.Full:
                         pass
+            if self._repair_mode and (t_now - self._last_repair_ts) >= 20.0:
+                try:
+                    self._run_autonomous_repair_cycle()
+                except Exception:
+                    pass
 
         if self._tick % 25 == 0:
             ok_canon, canon_msg = self.dynamic_core.check_canon_integrity()

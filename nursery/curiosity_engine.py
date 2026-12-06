@@ -204,6 +204,43 @@ class CuriosityEngine:
         self._save_state()
         return self.last_event
 
+    def acquire_from_experiment(self, entity: str, summary: str, measured_score: float) -> Dict[str, Any]:
+        """Updates CuriosityEngine from an internal verified experiment (no web foraging)."""
+        filt = self.curiosity_filter.score_candidate(entity, importance=0.90)
+        key = (filt["clean_entity"] or re.sub(r"[^a-z0-9_áéíóöőúüű ]", "", entity.lower()).strip() or "adaptiv_tanulas")[:60]
+        before = self.assess_entity(key, importance=0.90)
+        gap_before = max(before["knowledge_gap"], 0.65)
+        passed = float(measured_score) >= 0.75 and len((summary or "").strip()) >= 16
+        new_conf = min(0.95, max(0.84 if passed else 0.35, 1.0 - gap_before + (0.65 if passed else 0.10)))
+        gap_after = round(max(0.0, 1.0 - new_conf), 2)
+        if self.record_memory_fn is not None and passed:
+            try:
+                self.record_memory_fn(key, summary[:500])
+            except Exception:
+                pass
+        self.entities[key] = {
+            "confidence": round(new_conf, 2),
+            "knowledge_gap": gap_after,
+            "known": passed,
+            "validated": passed,
+            "summary": summary[:320],
+            "updated_ts": time.time(),
+        }
+        self.last_event = {
+            "entity": key,
+            "filtered_out": False,
+            "value_score": max(0.8, filt["value_score"]),
+            "gap_before": gap_before,
+            "gap_after": gap_after,
+            "known": passed,
+            "validated": passed,
+            "source": "internal_experiment",
+            "measured_score": round(float(measured_score), 3),
+            "ts": time.time(),
+        }
+        self._save_state()
+        return self.last_event
+
     def get_summary(self) -> Dict[str, Any]:
         unknown_cnt = sum(1 for v in self.entities.values() if not v.get("known"))
         known_cnt = sum(1 for v in self.entities.values() if v.get("known"))

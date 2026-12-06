@@ -877,3 +877,53 @@ def test_p1_sandbox_prefix_stdlib_and_no_circular_import(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert "EpisodicMemoryStore" in proc.stdout
+
+
+def test_autonomous_repair_cycle_turns_fail_to_pass_and_blocks_force_true(tmp_path, monkeypatch):
+    """REPAIR_MODE blocks even force=True searches and autonomously repairs 3_learning + 5_curiosity_engine."""
+    from nursery.audit_checklist import AuditChecklistV1
+    from nursery.dp42_brain import SovereignBrain
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=True,
+    )
+    calls = []
+    monkeypatch.setattr(brain.epistemic_forager, "search_web_direct", lambda *a, **kw: calls.append(a) or [])
+    monkeypatch.setattr(brain.epistemic_forager, "read_url", lambda *a, **kw: calls.append(a) or [])
+
+    # Initial state has FAIL on 3_learning & 5_curiosity_engine
+    base_state = {
+        "tick": 100,
+        "working_memory": {"foreground": {"goal_type": "REPAIR"}},
+        "teacher_exam": {"last_exam": {"avg_score": 8.0, "score_before": 7.5, "score_after": 8.0, "provider": "local", "verdict": {"largest_bottleneck": "SELF", "evidence": "e", "recommended_backlog_item": "b"}}},
+        "experiment_lab": {"stage": "UNSOLVED_FRONTIER", "best_score": 1.0, "history": [{"score": 0.4}, {"score": 1.0}], "world_transfer": {"mean_score": 0.9, "holdout_mean": 0.8}, "meta_learning": {"pre": {"predicted_outcome": 0.8}, "post": {"prediction": 0.8, "actual": 0.82, "validated": True}}},
+        "curiosity": brain.curiosity_engine.get_summary(),
+        "v3_improvement": {"backlog": {"top_open": [{"problem": "p", "proposal": "q"}]}},
+    }
+    aud = AuditChecklistV1()
+    before_res = aud.run_audit(base_state)
+    assert before_res["checks"]["3_learning"]["status"] == "FAIL"
+    assert before_res["checks"]["5_curiosity_engine"]["status"] == "FAIL"
+
+    brain.evaluate_learning_first_gate(before_res)
+    # Even force=True must be blocked under REPAIR_MODE
+    brain._run_epistemic_search("AGI szuperintelligencia", force=True)
+    assert len(calls) == 0
+    assert brain._research_calls_count == 0
+    assert brain._blocked_research_count >= 1
+
+    # Autonomous repair cycle repairs 3_learning and 5_curiosity_engine without web search
+    rep = brain._run_autonomous_repair_cycle()
+    assert len(calls) == 0
+    assert rep["curiosity"]["validated"] is True
+    assert brain._research_roi_history[-1]["capability_gain"] > 0.0
+
+    base_state["curiosity"] = brain.curiosity_engine.get_summary()
+    after_res = aud.run_audit(base_state)
+    assert after_res["checks"]["3_learning"]["status"] == "PASS"
+    assert after_res["checks"]["5_curiosity_engine"]["status"] == "PASS"
+    assert after_res["passed"] > before_res["passed"]
