@@ -61,7 +61,7 @@ class CuriosityEngine:
     def extract_candidate_entity(percept: str) -> str:
         """Extracts a concise noun/phrase from a raw visual/text percept without hardcoded object lists."""
         txt = re.sub(r"^(A kamerán látom|A kamera|Látom|Észlelek)[:,]?\s*", "", (percept or "").strip(), flags=re.IGNORECASE)
-        stop = {"közvetlenül", "éppen", "látható", "látszik", "előtt", "mögött", "mellett", "alatt", "fölött", "amely", "ahol", "egyik", "másik", "néhány", "szobában", "helyiségben"}
+        stop = {"közvetlenül", "éppen", "látható", "látszik", "előtt", "mögött", "mellett", "alatt", "fölött", "amely", "amelyen", "amelyek", "amelyik", "ahol", "amikor", "ahogy", "miközben", "egyik", "másik", "néhány", "szobában", "helyiségben"}
         words = [
             w.strip(".,!?;:\"'()[]")
             for w in txt.split()

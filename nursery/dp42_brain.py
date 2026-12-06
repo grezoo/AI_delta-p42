@@ -275,6 +275,9 @@ class SovereignBrain:
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
             self.v3_pipeline.backlog.add_item(**item)
             sb = float(item.get("score_before", 0.0) or 0.0)
+            for prev_it in list(self.v4_lifecycle.tracker.items):
+                if prev_it.get("status") == "ASSIGNED" and sb > float(prev_it.get("score_before", 0.0) or 0.0):
+                    self.v4_lifecycle.mark_implemented_and_verify(prev_it["id"], score_after=sb)
             self.v4_lifecycle.open_and_assign(
                 component=str(item.get("component", "SELF_MODEL")),
                 problem=str(item.get("problem", "")),

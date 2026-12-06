@@ -116,8 +116,8 @@ class TeacherExamLoop:
 
                 ctx_block = (
                     f"Elvárt kulcs: {key}\n"
-                    f"1. KÖR KÉRDÉS: {t1}\n1. KÖR VÁLASZ: {a1[:500]}\n1. KÖR THOUGHT: {r1.get('thought','')}\n"
-                    f"2. KÖR KÉRDÉS: {t2}\n2. KÖR VÁLASZ: {a2[:500]}\n2. KÖR THOUGHT: {r2.get('thought','')}"
+                    f"1. KÖR KÉRDÉS: {t1}\n1. KÖR VÁLASZ: {a1[:900]}\n1. KÖR THOUGHT: {r1.get('thought','')}\n"
+                    f"2. KÖR KÉRDÉS: {t2}\n2. KÖR VÁLASZ: {a2[:900]}\n2. KÖR THOUGHT: {r2.get('thought','')}"
                 )
                 q = build_teacher_protocol_prompt(ctx_block)
                 resp = self.dev_advisor.ask(
