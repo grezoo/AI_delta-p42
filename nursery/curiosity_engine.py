@@ -60,9 +60,14 @@ class CuriosityEngine:
     @staticmethod
     def extract_candidate_entity(percept: str) -> str:
         """Extracts a concise noun/phrase from a raw visual/text percept without hardcoded object lists."""
-        txt = re.sub(r"^(A kamerán látom|Látom|Észlelek)[:,]?\s*", "", (percept or "").strip(), flags=re.IGNORECASE)
-        words = [w.strip(".,!?;:\"'()[]") for w in txt.split() if len(w.strip(".,!?;:\"'()[]")) >= 4]
-        return " ".join(words[:3]).lower()
+        txt = re.sub(r"^(A kamerán látom|A kamera|Látom|Észlelek)[:,]?\s*", "", (percept or "").strip(), flags=re.IGNORECASE)
+        stop = {"közvetlenül", "éppen", "látható", "látszik", "előtt", "mögött", "mellett", "alatt", "fölött", "amely", "ahol", "egyik", "másik", "néhány", "szobában", "helyiségben"}
+        words = [
+            w.strip(".,!?;:\"'()[]")
+            for w in txt.split()
+            if len(w.strip(".,!?;:\"'()[]")) >= 4 and w.strip(".,!?;:\"'()[]").lower() not in stop
+        ]
+        return " ".join(words[:2]).lower()
 
     def assess_entity(self, entity: str, importance: float = 0.83, learnability: float = 0.91) -> Dict[str, Any]:
         key = (entity or "").strip().lower()[:60]
@@ -113,6 +118,9 @@ class CuriosityEngine:
         if self.forage_fn is not None:
             try:
                 learned_summary = str(self.forage_fn(key) or "").strip()
+                if not learned_summary and " " in key:
+                    main_tok = max(key.split(), key=len)
+                    learned_summary = str(self.forage_fn(main_tok) or "").strip()
             except Exception:
                 learned_summary = ""
 
