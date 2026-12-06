@@ -604,6 +604,31 @@ def test_meta_learning_hypothesis_and_self_generated_world(tmp_path):
     assert "SelfGen_Flip" in good["post"] or "SelfGen_Flip" in lab.world_transfer["custom_scores"]
 
 
+def test_curiosity_engine_unknown_entity_to_acquired_knowledge(tmp_path):
+    """CuriosityEngine must detect unknown entity (e.g. 'sakktábla'), plan, forage, reduce knowledge_gap, and invite user."""
+    from nursery.curiosity_engine import CuriosityEngine
+
+    stored_mem = []
+    backlog_items = []
+    ce = CuriosityEngine(
+        state_path=tmp_path / "curiosity.json",
+        forage_fn=lambda q: f"{q}: 8x8 tábla, sakkfigurák, cél a király mattolása.",
+        record_memory_fn=lambda k, s: stored_mem.append((k, s)),
+        on_backlog=lambda it: backlog_items.append(it),
+    )
+    before = ce.assess_entity("sakktábla")
+    assert before["known"] is False and before["knowledge_gap"] >= 0.80
+
+    ev = ce.observe_and_acquire("sakktábla")
+    assert ev["gap_before"] >= 0.80
+    assert ev["gap_after"] < 0.35
+    assert ev["known"] is True
+    assert ev["plan"]["plan"] == ["kutatás", "tanulás", "gyakorlás"]
+    assert len(stored_mem) == 1 and len(backlog_items) == 1
+    assert "gyakoroljunk" in ev["readiness_message"] or "Megismertem" in ev["readiness_message"]
+    assert ce.assess_entity("sakktábla")["known"] is True
+
+
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
     from nursery.self_improvement_v3 import V3SelfImprovementPipeline

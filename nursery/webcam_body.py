@@ -520,6 +520,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "teacher_exam": brain.teacher_exam.get_summary() if hasattr(brain, "teacher_exam") else {},
                     "v3_improvement": brain.v3_pipeline.get_summary() if hasattr(brain, "v3_pipeline") else {},
                     "v4_lifecycle": brain.v4_lifecycle.get_summary() if hasattr(brain, "v4_lifecycle") else {},
+                    "curiosity": brain.curiosity_engine.get_summary() if hasattr(brain, "curiosity_engine") else {},
                     "safety_blocked": brain.amygdala_gate.is_blocked() if hasattr(brain, "amygdala_gate") else False,
                     "hybrid_memory": {
                         "semantic": brain.semantic_store.count() if hasattr(brain, "semantic_store") else 0,

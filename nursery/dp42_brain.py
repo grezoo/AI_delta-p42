@@ -48,6 +48,7 @@ from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
 from memory.episodic_memory import EpisodicMemoryStore
 from memory.semantic_vector_store import SemanticVectorStore
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
+from nursery.curiosity_engine import CuriosityEngine
 from nursery.experiment_lab import AGIExperimentLab
 from nursery.improvement_lifecycle_v4 import V4LifecycleManager
 from nursery.self_improvement_v3 import V3SelfImprovementPipeline
@@ -296,6 +297,12 @@ class SovereignBrain:
             respond_fn=lambda txt, sess, mode: self.respond_to_bridge(txt, session=sess, mode=mode),
             state_path=eff_mem_dir / "teacher_exam_state.json",
             on_feedback=lambda msg: self._live_teacher_replies.append(msg),
+            on_backlog=_on_exam_backlog,
+        )
+        self.curiosity_engine = CuriosityEngine(
+            state_path=eff_mem_dir / "curiosity_state.json",
+            forage_fn=lambda q: getattr(self.epistemic_forager.forage(q, max_results=2), "summary", "") if self.enable_epistemic_foraging else "",
+            record_memory_fn=lambda k, s: self.hybrid_memory.record_experience(source="curiosity", topic=k, summary=s, importance=0.88),
             on_backlog=_on_exam_backlog,
         )
         self._last_teacher_exam_ts: float = 0.0
@@ -1241,6 +1248,11 @@ class SovereignBrain:
                         self._vis_habituated = vis_novelty < 0.16 and bool(self._visual_percept)
                     if not self._vis_habituated:
                         self.concept_graph.observe(txt, valence=0.05)
+                        cand_ent = CuriosityEngine.extract_candidate_entity(txt)
+                        if cand_ent and not self.curiosity_engine.assess_entity(cand_ent)["known"]:
+                            c_ev = self.curiosity_engine.observe_and_acquire(cand_ent)
+                            if c_ev.get("readiness_message"):
+                                self._publish_packet("CuriosityEngine", "PFC", c_ev["readiness_message"][:180], salience=0.84)
                     self._publish_packet("VisualCortex", "Thalamus", txt[:200], vec_48d=vis_vec)
                     # Strong novel visual stimulus or face detection draws foreground attention temporarily
                     if faces_now > 0 or vis_novelty >= 0.22:
