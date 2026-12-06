@@ -231,6 +231,7 @@ class SovereignBrain:
         self.homeostasis = HomeostasisBudget()
         self.curriculum = CurriculumGradebook()
         self.school_schedule = SchoolSchedule()
+        self._live_teacher_replies: List[str] = []
 
         # Phase 4 AGI Modules: Safety, Hybrid Memory, Skill Sandbox, Self-Reflection & Identity
         self.safety_guard = SafetyGuard()
@@ -1659,6 +1660,10 @@ class SovereignBrain:
                                 thought = cand2
                     else:
                         thought = self._clean_and_trim_thought(thought)
+                        if thought and str(thought_source).startswith("advisor_"):
+                            prov = str(thought_source).replace("advisor_", "").upper()
+                            with self._lock:
+                                self._live_teacher_replies = (self._live_teacher_replies + [f"[{prov}] {thought[:320]}"])[-3:]
 
                     ready_label = f"CORTEX_READY ({self._gguf_path.name if self._gguf_path else 'gguf'}, T={temp_t:.2f})"
                 else:

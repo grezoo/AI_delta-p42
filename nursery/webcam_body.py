@@ -17,8 +17,8 @@ from nursery.dp42_brain import SensoryFrame, SovereignBrain
 from nursery.face_memory import FaceMemory
 
 
-def _read_teacher_replies() -> list[str]:
-    """Collect latest Antigravity + Gemini/Groq teacher replies for dashboard visibility."""
+def _read_teacher_replies(brain: Any = None) -> list[str]:
+    """Collect latest live Antigravity + Gemini/Groq teacher replies (no stale cache)."""
     import json
     from pathlib import Path
 
@@ -33,24 +33,12 @@ def _read_teacher_replies() -> list[str]:
                 obj = json.loads(line)
                 txt = str(obj.get("reply") or "").strip()
                 if txt:
-                    out.append(f"[ANTIGRAVITY] {txt[:260]}")
+                    out.append(f"[ANTIGRAVITY] {txt[:320]}")
         except Exception:
             pass
-    adv_path = Path("data/memory/dev_advisor_cache.json")
-    if adv_path.exists():
-        try:
-            raw = json.loads(adv_path.read_text(encoding="utf-8", errors="ignore"))
-            items = sorted(
-                (v for v in raw.values() if isinstance(v, dict) and v.get("summary")),
-                key=lambda x: float(x.get("ts", 0.0)),
-                reverse=True,
-            )[:2]
-            for it in items:
-                prov = str(it.get("provider") or "advisor").upper()
-                summ = str(it.get("summary") or "").strip().replace("\n", " ")
-                out.append(f"[{prov}] {summ[:260]}")
-        except Exception:
-            pass
+    if brain is not None:
+        live = getattr(brain, "_live_teacher_replies", None) or []
+        out.extend(str(x) for x in live[-3:] if x)
     return out
 
 
@@ -473,7 +461,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "latest_thought": out.latest_thought,
                     "bus_packets": out.bus_packets,
                     "dev_requests": out.dev_requests,
-                    "teacher_replies": _read_teacher_replies(),
+                    "teacher_replies": _read_teacher_replies(brain),
                     "active_topic": getattr(brain, "_active_topic", ""),
                     "self_model": brain.self_awareness.get_self_model(),
                     "last_critique": brain.self_critique.last_critique,

@@ -132,3 +132,14 @@ def test_functional_curriculum_schedule_and_gradebook(tmp_path):
     s = gb.summary()
     assert s["exam_count"] == 2
     assert s["trend"] > 0.0
+
+
+def test_functional_live_teacher_replies_excludes_stale_cache():
+    from types import SimpleNamespace
+    from nursery.webcam_body import _read_teacher_replies
+
+    fake_brain = SimpleNamespace(_live_teacher_replies=["[GEMINI] Élő szuperintelligencia tanács"])
+    res = _read_teacher_replies(fake_brain)
+    joined = "\n".join(res)
+    assert "[GEMINI] Élő szuperintelligencia tanács" in joined
+    assert "norvég" not in joined.lower()
