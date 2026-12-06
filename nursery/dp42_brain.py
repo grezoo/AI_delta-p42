@@ -79,6 +79,7 @@ from nursery.skill_registry import DEFAULT_SKILLS_ROOT, SkillRegistry
 from nursery.skill_sandbox import SkillSandbox
 from nursery.skill_synthesizer import SkillSynthesizer
 from nursery.vocab_learner import VocabLearner
+from nursery.teacher_protocol import evaluate_remediation_mode, record_research_roi
 from nursery.working_memory import GPUArbiter, TaskFrame, WorkingMemoryStack
 from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest, DEFAULT_CACHE_PATH, DevAdvisorBridge
 
@@ -271,6 +272,15 @@ class SovereignBrain:
         )
         self._last_experiment_ts: float = 0.0
         self._untested_forage_count: int = 0
+        self._repair_mode: bool = False
+        self._research_allowed: bool = True
+        self._audit_pass_ratio: float = 1.0
+        self._learning_debt: int = 0
+        self._new_topic_allowed: bool = True
+        self._research_roi_history: List[Dict[str, Any]] = []
+        self._research_dead_end: bool = False
+        self._repair_bottleneck: str = "none"
+        self._last_audit_res: Dict[str, Any] = {}
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.v4_lifecycle = V4LifecycleManager(state_path=eff_mem_dir / "v4_lifecycle.json")
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
@@ -1125,6 +1135,9 @@ class SovereignBrain:
         clean = (topic or "").strip()[:80]
         if not clean:
             return
+        if not explicit and (self._learning_debt > 0 or self._repair_mode or self._research_dead_end):
+            if clean.lower() != (self._active_topic or "").lower():
+                return
         with self._lock:
             self._active_topic = clean
             if explicit:
@@ -1301,6 +1314,8 @@ class SovereignBrain:
                     or (now - self._last_epistemic_time) < 18.0
                     or not self._skill_queue.empty()
                     or self._untested_forage_count >= 1
+                    or self._repair_mode
+                    or not self._research_allowed
                 ):
                     continue
                 self._last_epistemic_time = now
@@ -1388,7 +1403,45 @@ class SovereignBrain:
             else:
                 self._run_epistemic_search(str(query), force=bool(force))
 
+    def evaluate_learning_first_gate(self, audit_result: Dict[str, Any]) -> Dict[str, Any]:
+        """Activates REPAIR MODE, tracks LEARNING DEBT, and halts RESEARCH on <70% or 3x 0-ROI."""
+        gate = evaluate_remediation_mode(audit_result, research_roi_history=self._research_roi_history)
+        self._last_audit_res = dict(audit_result or {})
+        self._repair_mode = bool(gate["repair_mode"])
+        self._research_allowed = bool(gate["research_allowed"])
+        self._audit_pass_ratio = float(gate["pass_ratio"])
+        self._learning_debt = int(gate["learning_debt"])
+        self._new_topic_allowed = bool(gate["new_topic_allowed"])
+        self._research_dead_end = bool(gate["research_dead_end"])
+        self._repair_bottleneck = str(gate["largest_bottleneck"])
+        if self._repair_mode:
+            pct = int(round(self._audit_pass_ratio * 100))
+            self._last_evolution_blocker = f"REPAIR_MODE ({pct}% < 70%, debt={self._learning_debt}): {self._repair_bottleneck}"
+        elif self._research_dead_end:
+            self._last_evolution_blocker = "RESEARCH_DEAD_END (3x 0 capability_gain)"
+        return gate
+
+    def record_research_roi(
+        self,
+        research_id: str,
+        knowledge_gain: float,
+        capability_gain: float,
+        audit_impact: float = 0.0,
+    ) -> Dict[str, Any]:
+        """Records Research ROI and updates dead-end / gate state."""
+        entry = record_research_roi(
+            self._research_roi_history,
+            research_id=research_id,
+            knowledge_gain=knowledge_gain,
+            capability_gain=capability_gain,
+            audit_impact=audit_impact,
+        )
+        gate = self.evaluate_learning_first_gate(self._last_audit_res)
+        return {"entry": entry, "gate": gate}
+
     def _run_epistemic_search(self, query: str, force: bool = False) -> None:
+        if not force and (self._repair_mode or not self._research_allowed):
+            return
         now = time.perf_counter()
         if not force and (now - self._last_epistemic_time) < 6.0:
             return

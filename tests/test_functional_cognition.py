@@ -728,3 +728,63 @@ def test_mcw1_five_pass_conditions(tmp_path):
     assert all(res["pass_flags"].values())
     assert res["performance_after_switch"] >= 0.75
     assert len(backlog_items) == 1
+
+
+def test_teacher_protocol_v2_repair_mode_learning_debt_and_research_roi(tmp_path):
+    """V2 enforces REPAIR MODE (<70%), LEARNING DEBT (>0 blocks new topics), and 3x zero-ROI dead-end."""
+    from nursery.dp42_brain import SovereignBrain
+    from nursery.teacher_protocol import build_teacher_protocol_prompt, enforce_non_empty_verdict
+
+    audit_60 = {
+        "passed": 6,
+        "total": 10,
+        "checks": {
+            "1_growth_claim": {"status": "FAIL"},
+            "2_new_capability": {"status": "PASS"},
+            "3_learning": {"status": "FAIL"},
+            "4_world_model": {"status": "PASS"},
+            "5_curiosity_engine": {"status": "FAIL"},
+            "6_backlog": {"status": "PASS"},
+            "7_teacher": {"status": "PASS"},
+            "8_implementation": {"status": "PASS"},
+            "9_holdout": {"status": "PASS"},
+            "10_daily_proof": {"status": "FAIL"},
+        },
+    }
+    prompt = build_teacher_protocol_prompt("TESZT KONTEXTUS", audit_result=audit_60)
+    assert "STRICT REMEDIATION MODE" in prompt
+    assert "TILOS új kutatási témát" in prompt
+
+    verdict = enforce_non_empty_verdict({}, {"memory": 8, "self_reflection": 4}, audit_result=audit_60)
+    assert verdict["repair_mode"] is True
+    assert verdict["research_allowed"] is False
+    notice = verdict["teacher_notice"]
+    assert notice.startswith("Az aktuális legnagyobb szűk keresztmetszet:")
+    assert notice.endswith("Ennek javítása nélkül új tudásanyag nem adható.")
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    brain.set_active_topic("Alap téma", explicit=True)
+    gate = brain.evaluate_learning_first_gate(audit_60)
+    assert gate["repair_mode"] is True
+    assert gate["research_allowed"] is False
+    assert gate["learning_debt"] == 4
+    assert gate["new_topic_allowed"] is False
+
+    # Learning debt > 0 blocks autonomous topic switching
+    brain.set_active_topic("Új AGI cikkek", explicit=False)
+    assert brain._active_topic == "Alap téma"
+
+    # Even with 100% audit, 3 consecutive 0 capability_gain research runs trigger dead-end halt
+    audit_100 = {"passed": 10, "total": 10, "checks": {f"c{i}": {"status": "PASS"} for i in range(10)}}
+    brain.evaluate_learning_first_gate(audit_100)
+    assert brain._research_allowed is True
+    for idx in range(3):
+        res_roi = brain.record_research_roi(f"r{idx}", knowledge_gain=0.5, capability_gain=0.0, audit_impact=0.0)
+    assert res_roi["gate"]["research_dead_end"] is True
+    assert brain._research_allowed is False

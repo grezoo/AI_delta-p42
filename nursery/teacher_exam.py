@@ -28,12 +28,14 @@ class TeacherExamLoop:
         state_path: Optional[Path] = None,
         on_feedback: Optional[Callable[[str], None]] = None,
         on_backlog: Optional[Callable[[Dict[str, Any]], None]] = None,
+        audit_provider: Optional[Callable[[], Dict[str, Any]]] = None,
     ) -> None:
         self.dev_advisor = dev_advisor
         self.respond_fn = respond_fn
         self.state_path = Path(state_path) if state_path else Path("data/memory/teacher_exam_state.json")
         self.on_feedback = on_feedback
         self.on_backlog = on_backlog
+        self.audit_provider = audit_provider
         self.exams: List[Dict[str, Any]] = []
         self.last_exam: Dict[str, Any] = {}
         self._load_state()
@@ -109,6 +111,7 @@ class TeacherExamLoop:
         hint = "Idézd a saját gyengébb mondatodat és írj helyette konkrétabb, rendszer-specifikus választ."
         provider = "local_rubric"
         raw_verdict: Dict[str, Any] = {}
+        audit_res = self.audit_provider() if callable(self.audit_provider) else None
 
         if self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
             try:
@@ -119,11 +122,11 @@ class TeacherExamLoop:
                     f"1. KÖR KÉRDÉS: {t1}\n1. KÖR VÁLASZ: {a1[:900]}\n1. KÖR THOUGHT: {r1.get('thought','')}\n"
                     f"2. KÖR KÉRDÉS: {t2}\n2. KÖR VÁLASZ: {a2[:900]}\n2. KÖR THOUGHT: {r2.get('thought','')}"
                 )
-                q = build_teacher_protocol_prompt(ctx_block)
+                q = build_teacher_protocol_prompt(ctx_block, audit_result=audit_res)
                 resp = self.dev_advisor.ask(
                     AdvisorRequest(
                         purpose=AdvisorPurpose.LEARNING,
-                        topic="ΔP-42 Tanári Vakteszt Értékelés (Protokoll V1.0)",
+                        topic="ΔP-42 Tanári Vakteszt Értékelés (Protokoll V2.0)",
                         question=q,
                     )
                 )
@@ -139,7 +142,7 @@ class TeacherExamLoop:
             except Exception:
                 pass
 
-        verdict = enforce_non_empty_verdict(raw_verdict, {k: int(v) for k, v in scores.items()})
+        verdict = enforce_non_empty_verdict(raw_verdict, {k: int(v) for k, v in scores.items()}, audit_result=audit_res)
         avg = round(sum(int(scores[k]) for k in ("memory", "abstraction", "self_reflection", "consistency", "identity")) / 5.0, 2)
         prev_avg = float(self.last_exam.get("avg_score", avg)) if self.last_exam else avg
         decision = "MEGTART" if avg >= prev_avg else "ELVET"
@@ -155,6 +158,8 @@ class TeacherExamLoop:
             "delta": round(avg - prev_avg, 2),
             "decision": decision,
             "verdict": verdict,
+            "repair_mode": bool(verdict.get("repair_mode", False)),
+            "research_allowed": bool(verdict.get("research_allowed", True)),
             "weakest": weakest,
             "improvement_hint": hint,
             "provider": provider,
@@ -182,7 +187,10 @@ class TeacherExamLoop:
                 pass
         if self.on_feedback is not None:
             try:
-                self.on_feedback(f"[TANÁRI VIZSGA ({provider})] Átlag: {avg}/10 | Gyenge pont: {weakest} | Javaslat: {hint}")
+                msg = f"[TANÁRI VIZSGA ({provider})] Átlag: {avg}/10 | Gyenge pont: {weakest} | Javaslat: {hint}"
+                if verdict.get("teacher_notice"):
+                    msg = str(verdict["teacher_notice"])
+                self.on_feedback(msg)
             except Exception:
                 pass
         return record

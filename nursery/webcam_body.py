@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from nursery.brain_dashboard import BrainDashboardServer
+from nursery.audit_checklist import AuditChecklistV1
 from nursery.curriculum import CurriculumGradebook
 from nursery.dp42_brain import SensoryFrame, SovereignBrain
 from nursery.face_memory import FaceMemory
@@ -302,6 +303,8 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
         enable_external_advisors=True,
         face_rename_fn=_rename_face_hook,
     )
+    if hasattr(brain, "teacher_exam"):
+        brain.teacher_exam.audit_provider = lambda: getattr(brain, "_last_audit_res", {})
     brain.mission_engine.seed_default_user_missions()
 
     def _on_topic(top: str) -> None:
@@ -449,8 +452,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                         cv2.rectangle(draw_bgr, (int(fx * sx), int(fy * sy)), (int((fx + fw) * sx), int((fy + fh) * sy)), (0, 240, 255), 2)
                 _, jpg_buf = cv2.imencode(".jpg", draw_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
                 jpg_bytes = bytes(jpg_buf)
-            dash.update_state(
-                {
+            state_payload = {
                     "tick": out.tick,
                     "theta_deg": out.theta_deg,
                     "delta_p": out.delta_p_tension,
@@ -535,9 +537,36 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "selected_action_name": out.selected_action_name,
                     "acoustic_event": ear.acoustic_event,
                     "motion": round(motion, 4),
-                },
-                cam_jpeg=jpg_bytes,
-            )
+                    "learning_first": {
+                        "repair_mode": getattr(brain, "_repair_mode", False),
+                        "research_allowed": getattr(brain, "_research_allowed", True),
+                        "audit_pass_ratio": getattr(brain, "_audit_pass_ratio", 1.0),
+                        "audit_score": int(round(getattr(brain, "_audit_pass_ratio", 1.0) * 100)),
+                        "learning_debt": getattr(brain, "_learning_debt", 0),
+                        "new_topic_allowed": getattr(brain, "_new_topic_allowed", True),
+                        "research_dead_end": getattr(brain, "_research_dead_end", False),
+                        "research_roi_tail": list(getattr(brain, "_research_roi_history", []))[-3:],
+                        "bottleneck": getattr(brain, "_repair_bottleneck", "none"),
+                    },
+                }
+            if out.tick % 25 == 1 or not getattr(brain, "_last_audit_res", None):
+                try:
+                    audit_res = AuditChecklistV1().run_audit(state_payload)
+                    gate = brain.evaluate_learning_first_gate(audit_res)
+                    state_payload["learning_first"] = {
+                        "repair_mode": gate["repair_mode"],
+                        "research_allowed": gate["research_allowed"],
+                        "audit_pass_ratio": gate["pass_ratio"],
+                        "audit_score": gate["audit_score"],
+                        "learning_debt": gate["learning_debt"],
+                        "new_topic_allowed": gate["new_topic_allowed"],
+                        "research_dead_end": gate["research_dead_end"],
+                        "research_roi_tail": list(getattr(brain, "_research_roi_history", []))[-3:],
+                        "bottleneck": gate["largest_bottleneck"],
+                    }
+                except Exception:
+                    pass
+            dash.update_state(state_payload, cam_jpeg=jpg_bytes)
             next_deadline += 0.02
             sleep_s = next_deadline - time.perf_counter()
             if sleep_s > 0.0:
