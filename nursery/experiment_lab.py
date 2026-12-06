@@ -354,9 +354,9 @@ class AGIExperimentLab:
 
             if self.stage == "STANDARD_COGNITIVE":
                 stage_specs = (
-                    "- `arc_agi_few_shot`: bemenet `train: [{'in': grid, 'out': grid}]`, `test_in: grid` -> `{'ok': True, 'grid': <transzformált 2D lista>}`.\n"
+                    "- `arc_agi_few_shot`: bemenet `train: [{'in': 2D_grid, 'out': 2D_grid}]`, `test_in: 2D_grid` -> `{'ok': True, 'grid': <transzformált 2D lista>}` (következtesd ki a transzformációt a `train` párokból: pl. vízszintes/függőleges tükrözés, transzponálás, 90° forgatás vagy szín-leképezés!).\n"
                     "- `reversal_learning_wcst`: bemenet `trials: [{'color':..,'shape':..,'chosen':..,'reward':0/1}]`, `query: {'color':..,'shape':..}` -> `{'ok': True, 'choice': '<aktuális nyerő szabály értéke a query-ből>'}`.\n"
-                    "- `object_permanence_tracking`: bemenet `events: [{'type': 'place'|'occlude'|'transfer_hidden'|'distractor', ...}]`, `target: str` -> `{'ok': True, 'location': '<végső hely>'}`.\n"
+                    "- `object_permanence_tracking`: bemenet `events: [{'type': 'place', 'obj': str, 'loc': str}, {'type': 'occlude', 'loc': str}, {'type': 'transfer_hidden', 'from': str, 'to': str}]`, `target: str` -> `{'ok': True, 'location': '<végső hely>'}`.\n"
                     "- `delayed_match_to_sample`: bemenet `sample: {'sig': [...]}`, `candidates: [{'id': str, 'sig': [...]}]` -> `{'ok': True, 'match': '<egyező id>'}`.\n"
                     "- `continual_learning_retention`: bemenet `task_a: dict`, `task_b: dict`, `query_key: str` -> `{'ok': True, 'answer': '<task_a vagy task_b értéke>'}`."
                 )
@@ -379,7 +379,7 @@ class AGIExperimentLab:
                 f"Olvasmány: {reading_context[:300]}\n"
                 f"Jelenlegi legjobb kód:\n```python\n{self.best_code[:900]}\n```\n"
                 "FELADAT: Ne foglalkozz AGI-veszélyekkel vagy elméleti korlátokkal — bátran, mérnöki fókusszal javítsd a kódot! "
-                "Írj TÖMÖR (max 65 soros, docstring/komment nélküli) stdlib-only "
+                "Írj TÖMÖR (max 65 soros, docstring/komment nélküli, CSAK az alábbi taskokat kezelő!) stdlib-only "
                 "`def run(context: dict) -> dict` Python megoldást (TILOS konstans példalistát beégetni, a `context` kulcsaiból számolj!):\n"
                 "- Mindig legyen `'ok': True` a dictben (NE `'status': 'success'`).\n"
                 f"{stage_specs}"
