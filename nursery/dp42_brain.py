@@ -52,7 +52,7 @@ from modules.emotion_mapper import EmotionTracker
 from nursery.browser_agent import BrowserAgent
 from nursery.causal_planner import CausalPlanner
 from nursery.concept_graph import ConceptGraph, embed_48d, extract_concepts, is_valid_topic
-from nursery.curriculum import CURRICULUM_GRADES, CurriculumGradebook
+from nursery.curriculum import CURRICULUM_GRADES, CurriculumGradebook, SchoolSchedule
 from nursery.decision_weights import DEFAULT_WEIGHTS_FILE, DecisionWeightEngine
 from nursery.homeostasis import HomeostasisBudget
 from nursery.epistemic_forager import EpistemicWebForager
@@ -230,6 +230,7 @@ class SovereignBrain:
         self.gpu_arbiter = GPUArbiter()
         self.homeostasis = HomeostasisBudget()
         self.curriculum = CurriculumGradebook()
+        self.school_schedule = SchoolSchedule()
 
         # Phase 4 AGI Modules: Safety, Hybrid Memory, Skill Sandbox, Self-Reflection & Identity
         self.safety_guard = SafetyGuard()
@@ -1030,6 +1031,7 @@ class SovereignBrain:
                     or (now - self._last_human_chat_time) < 15.0
                     or (now - self._last_epistemic_time) < 18.0
                     or not self._skill_queue.empty()
+                    or not self.school_schedule.allow_foraging()
                 ):
                     continue
                 self._last_epistemic_time = now
@@ -1430,8 +1432,12 @@ class SovereignBrain:
                     dw_ctx = f"[Tanult döntési súlyok: Akciók: {self.decision_weights.format_prompt_summary('action', 4)} | Taskok: {self.decision_weights.format_prompt_summary('task', 4)}]\n"
                     sk_ctx = f"{skill_ctx_line}\n" if skill_ctx_line else ""
                     curr_sum = self.curriculum.summary()
+                    sched_snap = self.school_schedule.snapshot()
                     grade_info = CURRICULUM_GRADES.get(int(curr_sum.get("current_grade", 1)), CURRICULUM_GRADES[1])
-                    curr_ctx = f"[Tantervi Terv: {grade_info['name']} | Cél: {grade_info['goal']} | Energia: {self.homeostasis.energy:.1f}%]\n"
+                    curr_ctx = (
+                        f"[Tanóra #{sched_snap['lesson']} | Fázis: {sched_snap['phase']} ({int(sched_snap['remaining_s']//60)}p hátra) | "
+                        f"{grade_info['name']} | Energia: {self.homeostasis.energy:.1f}%]\n"
+                    )
                     ctx_head = (
                         f"{resume_hint}"
                         f"{mentor_ctx}"
