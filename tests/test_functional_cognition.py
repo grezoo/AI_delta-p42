@@ -1024,3 +1024,22 @@ def test_sensory_social_branch_suppresses_agi_and_handles_irrelevant(tmp_path):
     assert "TILOS AGI-ról" in sys_content
     assert brain._vis_habituated is True
     assert brain._latest_thought == "korábbi valódi gondolat"
+
+
+def test_face_memory_prefers_named_person_and_lower_threshold(tmp_path):
+    """FaceMemory (sim_threshold=0.72) prefers named labels (e.g. Fejlesztő) under mild lighting shift."""
+    import numpy as np
+    from nursery.face_memory import FaceMemory
+
+    fm = FaceMemory(faces_path=tmp_path / "faces.pt")
+    assert fm.sim_threshold == 0.72
+    rng = np.random.default_rng(42)
+    crop1 = rng.integers(60, 200, size=(48, 48, 3), dtype=np.uint8)
+    lbl = fm.identify_or_register(crop1)
+    renamed = fm.rename_person(lbl, "Fejlesztő")
+    assert renamed == "Fejlesztő"
+
+    # Mild brightness/noise shift should still match Fejlesztő instead of creating new Személy#
+    crop2 = np.clip(crop1.astype(np.int16) + 15, 0, 255).astype(np.uint8)
+    matched = fm.identify_or_register(crop2)
+    assert matched.startswith("Fejlesztő")

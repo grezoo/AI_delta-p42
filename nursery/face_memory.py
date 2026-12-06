@@ -18,7 +18,7 @@ DEFAULT_FACES_FILE = Path(__file__).resolve().parent.parent / "data" / "synapses
 class FaceMemory:
     """Computes normalized 64D face-crop descriptors using pure tensors (weights_only=True) + JSON."""
 
-    def __init__(self, faces_path: Path = DEFAULT_FACES_FILE, sim_threshold: float = 0.85) -> None:
+    def __init__(self, faces_path: Path = DEFAULT_FACES_FILE, sim_threshold: float = 0.72) -> None:
         self.faces_path = Path(faces_path)
         self.meta_path = self.faces_path.with_suffix(".json")
         self.sim_threshold = float(sim_threshold)
@@ -111,11 +111,26 @@ class FaceMemory:
             self._last_emb = emb.copy()
             best_sim = -1.0
             best_label = ""
-            for lbl, ref in zip(self.labels, self.embeddings):
+            best_named_sim = -1.0
+            best_named_label = ""
+            best_named_idx = -1
+            for i, (lbl, ref) in enumerate(zip(self.labels, self.embeddings)):
                 sim = float(np.dot(emb, ref))
+                if not self.is_unnamed(lbl) and sim > best_named_sim:
+                    best_named_sim = sim
+                    best_named_label = lbl
+                    best_named_idx = i
                 if sim > best_sim:
                     best_sim = sim
                     best_label = lbl
+            if best_named_sim >= max(0.66, self.sim_threshold - 0.06) and best_named_label:
+                # Slowly adapt named person's embedding to lighting/angle changes
+                if best_named_idx >= 0:
+                    adapted = 0.92 * self.embeddings[best_named_idx] + 0.08 * emb
+                    nrm = float(np.linalg.norm(adapted))
+                    if nrm > 1e-6:
+                        self.embeddings[best_named_idx] = (adapted / nrm).astype(np.float32)
+                return f"{best_named_label} ({best_named_sim:.2f})"
             if best_sim >= self.sim_threshold and best_label:
                 return f"{best_label} ({best_sim:.2f})"
             if len(self.labels) < 32:

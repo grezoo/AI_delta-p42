@@ -287,6 +287,8 @@ class SovereignBrain:
         self._prev_reflex_vis_vec: Optional[np.ndarray] = None
         self._reflex_wake_pending: bool = False
         self._last_reflex_trigger: str = ""
+        self._last_visual_social_ts: float = 0.0
+        self._last_visual_social_person: str = ""
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.v4_lifecycle = V4LifecycleManager(state_path=eff_mem_dir / "v4_lifecycle.json")
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
@@ -1285,29 +1287,39 @@ class SovereignBrain:
                             if c_ev.get("readiness_message"):
                                 self._publish_packet("CuriosityEngine", "PFC", c_ev["readiness_message"][:180], salience=0.84)
                     self._publish_packet("VisualCortex", "Thalamus", txt[:200], vec_48d=vis_vec)
-                    # Strong novel visual stimulus or face detection draws foreground attention and wakes Cortex immediately
+                    # Strong novel visual stimulus or face detection draws foreground attention and wakes Cortex (with 45s social cooldown)
                     if not self._vis_habituated and (faces_now > 0 or vis_novelty >= 0.16):
-                        self.working_memory.interrupt_with(
-                            TaskFrame(
-                                goal_type="OBSERVE_WORLD",
-                                topic=person_now if not self._is_unnamed_person(person_now) else "Kamerás jelenlét",
-                                subgoal=txt[:70],
-                                reason="visual_salience",
-                                salience=0.68 if faces_now > 0 else 0.55,
-                                is_background_mission=False,
-                            ),
-                            shield_threshold=0.50,
+                        person_base = (person_now or "").split(" (")[0].strip()
+                        social_due = (now - self._last_visual_social_ts) >= 45.0 or (
+                            person_base != self._last_visual_social_person and person_base not in ("", "nincs")
                         )
-                        self._dispatch_cortex_wake(
-                            "visual_salience",
-                            txt[:160],
-                            vis_novelty,
-                            self.theta_engine.theta_deg,
-                            0.0,
-                            self._last_thalamus_delta,
-                            self._last_g_agc,
-                            "observe",
-                        )
+                        if social_due:
+                            self._last_visual_social_ts = now
+                            self._last_visual_social_person = person_base
+                            self.working_memory.interrupt_with(
+                                TaskFrame(
+                                    goal_type="OBSERVE_WORLD",
+                                    topic=person_now if not self._is_unnamed_person(person_now) else "Kamerás jelenlét",
+                                    subgoal=txt[:70],
+                                    reason="visual_salience",
+                                    salience=0.68 if faces_now > 0 else 0.55,
+                                    is_background_mission=False,
+                                ),
+                                shield_threshold=0.50,
+                            )
+                            self._dispatch_cortex_wake(
+                                "visual_salience",
+                                txt[:160],
+                                vis_novelty,
+                                self.theta_engine.theta_deg,
+                                0.0,
+                                self._last_thalamus_delta,
+                                self._last_g_agc,
+                                "observe",
+                            )
+                        else:
+                            with self._lock:
+                                self._vis_habituated = True
             except Exception as exc:
                 print(f"[VisualCortex ERROR] {exc}", flush=True)
                 logger.warning(f"VisualCortex error: {exc}")
@@ -1630,12 +1642,13 @@ class SovereignBrain:
                     self._cortex_queue.put_nowait(kt)
                 except queue.Full:
                     break
-        if reason == "text_input":
-            self._last_human_chat_time = now
+        if reason in ("text_input", "reflex_audio_spike"):
+            if reason == "text_input":
+                self._last_human_chat_time = now
             while not self._cortex_queue.empty():
                 try:
                     old_req = self._cortex_queue.get_nowait()
-                    if old_req.get("reason") == "text_input":
+                    if old_req.get("reason") == "text_input" and reason == "text_input":
                         text_input = f"{old_req.get('text_input','')} | {text_input or ''}".strip(" |")
                         payload["text_input"] = text_input
                 except queue.Empty:
@@ -1644,7 +1657,7 @@ class SovereignBrain:
                 target=self._process_cortex_request,
                 args=(payload,),
                 daemon=True,
-                name="ΔP42-Reflex",
+                name="ΔP42-FastSensoryThread",
             ).start()
             return
         if reason in ("resume_background", "mentor_reply"):
