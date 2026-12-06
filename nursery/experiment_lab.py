@@ -354,7 +354,7 @@ class AGIExperimentLab:
 
             if self.stage == "STANDARD_COGNITIVE":
                 stage_specs = (
-                    "- `arc_agi_few_shot`: bemenet `train: [{'in': 2D_grid, 'out': 2D_grid}]`, `test_in: 2D_grid` -> `{'ok': True, 'grid': <transzformált 2D lista>}` (következtesd ki a transzformációt a `train` párokból: pl. vízszintes/függőleges tükrözés, transzponálás, 90° forgatás vagy szín-leképezés!).\n"
+                    "- `arc_agi_few_shot`: bemenet `train: [{'in': 2D_grid, 'out': 2D_grid}]`, `test_in: 2D_grid` -> `{'ok': True, 'grid': <transzformált 2D lista>}` (következtesd ki a transzformációt úgy, hogy az `all(...)`-lal MINDEN `train` párra pontosan illeszkedjen, ne csak `train[0]`-ra: pl. vízszintes/függőleges tükrözés, transzponálás, 90° forgatás vagy szín-leképezés!).\n"
                     "- `reversal_learning_wcst`: bemenet `trials: [{'color':..,'shape':..,'chosen':..,'reward':0/1}]`, `query: {'color':..,'shape':..}` -> `{'ok': True, 'choice': '<aktuális nyerő szabály értéke a query-ből>'}`.\n"
                     "- `object_permanence_tracking`: bemenet `events: [{'type': 'place', 'obj': str, 'loc': str}, {'type': 'occlude', 'loc': str}, {'type': 'transfer_hidden', 'from': str, 'to': str}]`, `target: str` -> `{'ok': True, 'location': '<végső hely>'}`.\n"
                     "- `delayed_match_to_sample`: bemenet `sample: {'sig': [...]}`, `candidates: [{'id': str, 'sig': [...]}]` -> `{'ok': True, 'match': '<egyező id>'}`.\n"
