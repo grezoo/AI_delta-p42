@@ -199,7 +199,7 @@ def test_experiment_lab_iterates_measures_rejects_regression_and_proposes_arch_c
 
     guard = SafetyGuard(workspace_root=tmp_path)
     sbx = SkillSandbox(safety_guard=guard, timeout_s=4.0)
-    lab = AGIExperimentLab(sandbox=sbx, state_path=tmp_path / "exp_state.json")
+    lab = AGIExperimentLab(sandbox=sbx, state_path=tmp_path / "exp_state.json", initial_stage="KNOWN_FRONTIER")
 
     v1_partial = """
 def run(context: dict) -> dict:
@@ -294,3 +294,78 @@ def test_skill_synthesizer_strips_unclosed_think_tags(tmp_path):
     assert ok is False
     assert "generation_failed_no_boilerplate" in (rep.error_signature or "")
     assert "syntax_error" not in (rep.error_signature or "")
+
+
+def test_standard_cognitive_benchmarks_self_diagnosis_and_progression(tmp_path):
+    """Standard cognitive suite (ARC-AGI, Reversal, Object Permanence, DMTS, Continual) must diagnose gaps, guide reading, and promote to KNOWN_FRONTIER at 100%."""
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+    from nursery.experiment_lab import AGIExperimentLab
+
+    guard = SafetyGuard(workspace_root=tmp_path)
+    sbx = SkillSandbox(safety_guard=guard, timeout_s=4.0)
+    lab = AGIExperimentLab(sandbox=sbx, state_path=tmp_path / "std_state.json")
+    assert lab.stage == "STANDARD_COGNITIVE"
+
+    # Partial solver passes DMTS + Continual (2/5 = 0.4), fails ARC-AGI, Reversal, Object Permanence
+    v1 = """
+def run(context: dict) -> dict:
+    t = context.get("task", "")
+    if t == "delayed_match_to_sample":
+        sig = context["sample"]["sig"]
+        for c in context.get("candidates", []):
+            if c["sig"] == sig:
+                return {"ok": True, "match": c["id"]}
+    if t == "continual_learning_retention":
+        k = context.get("query_key", "")
+        ans = context.get("task_a", {}).get(k, context.get("task_b", {}).get(k, ""))
+        return {"ok": True, "answer": ans}
+    return {"ok": True}
+"""
+    r1 = lab.run_iteration(candidate_code=v1)
+    assert r1.score == 0.4
+    assert lab.cognitive_profile["dmts_working_memory"] is True
+    assert lab.cognitive_profile["continual_learning"] is True
+    assert lab.cognitive_profile["arc_agi"] is False
+    assert "ARC-AGI" in lab.get_recommended_reading_query()
+
+    # Full solver passes all 5 standard animal/human/AGI benchmarks -> unlocks KNOWN_FRONTIER
+    v2 = """
+def run(context: dict) -> dict:
+    t = context.get("task", "")
+    if t == "arc_agi_few_shot":
+        train = context.get("train", [])
+        test_in = context.get("test_in", [])
+        if train and [list(reversed(r)) for r in train[0]["in"]] == train[0]["out"]:
+            return {"ok": True, "grid": [list(reversed(r)) for r in test_in]}
+        return {"ok": True, "grid": test_in}
+    if t == "reversal_learning_wcst":
+        trials = context.get("trials", [])
+        recent = [tr for tr in trials[-2:] if tr.get("reward") == 1]
+        win_feat = "shape" if recent and all(tr["chosen"] == tr["shape"] for tr in recent) else "color"
+        return {"ok": True, "choice": context.get("query", {}).get(win_feat, "")}
+    if t == "object_permanence_tracking":
+        loc = {}
+        for ev in context.get("events", []):
+            if ev["type"] == "place":
+                loc[ev["obj"]] = ev["loc"]
+            elif ev["type"] == "transfer_hidden":
+                for obj, l in list(loc.items()):
+                    if l == ev["from"]:
+                        loc[obj] = ev["to"]
+        return {"ok": True, "location": loc.get(context.get("target", ""), "")}
+    if t == "delayed_match_to_sample":
+        sig = context["sample"]["sig"]
+        for c in context.get("candidates", []):
+            if c["sig"] == sig:
+                return {"ok": True, "match": c["id"]}
+    if t == "continual_learning_retention":
+        k = context.get("query_key", "")
+        ans = context.get("task_a", {}).get(k, context.get("task_b", {}).get(k, ""))
+        return {"ok": True, "answer": ans}
+    return {"ok": True}
+"""
+    r2 = lab.run_iteration(candidate_code=v2)
+    assert r2.score == 1.0
+    assert all(lab.cognitive_profile.values())
+    assert lab.stage == "KNOWN_FRONTIER"

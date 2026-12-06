@@ -904,6 +904,16 @@ class SovereignBrain:
         if self.experiment_lab.best_score >= 1.0 and self.experiment_lab.stage == "UNSOLVED_FRONTIER" and (now_exp - self._last_experiment_ts) < 120.0:
             return
         self._last_experiment_ts = now_exp
+        rec_q = self.experiment_lab.get_recommended_reading_query()
+        if rec_q and self.enable_epistemic_foraging:
+            try:
+                f_res = self.epistemic_forager.forage(rec_q, max_results=2)
+                if f_res and getattr(f_res, "summary", ""):
+                    with self._lock:
+                        self._latest_epistemic_query = rec_q
+                        self._latest_epistemic_summary = str(f_res.summary)[:800]
+            except Exception:
+                pass
         with self._lock:
             eq = self._latest_epistemic_query
             es = self._latest_epistemic_summary

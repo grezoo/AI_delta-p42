@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from nursery.cognitive_benchmarks import build_standard_cognitive_benchmarks
 from nursery.skill_sandbox import SkillSandbox, SkillTestCase
 
 
@@ -183,19 +184,22 @@ class AGIExperimentLab:
         cortex_generate_fn: Optional[Callable[[str], str]] = None,
         dev_advisor: Optional[Any] = None,
         teacher_inbox_fn: Optional[Callable[[], List[str]]] = None,
+        initial_stage: str = "STANDARD_COGNITIVE",
     ) -> None:
         self.sandbox = sandbox
         self.state_path = Path(state_path) if state_path else Path("data/memory/experiment_lab_state.json")
         self.cortex_generate_fn = cortex_generate_fn
         self.dev_advisor = dev_advisor
         self.teacher_inbox_fn = teacher_inbox_fn
+        self.standard_benchmarks = build_standard_cognitive_benchmarks()
         self.benchmarks = _build_agi_benchmark_cases()
         self.frontier_benchmarks = _build_unsolved_frontier_cases()
+        self.cognitive_profile: Dict[str, bool] = {b["category"]: False for b in self.standard_benchmarks}
 
         self.best_score: float = 0.0
         self.best_version: int = 0
         self.best_code: str = ""
-        self.stage: str = "KNOWN_FRONTIER"
+        self.stage: str = initial_stage
         self.frontier_index: int = 0
         self.frontier_approaches: List[Dict[str, str]] = [
             {"name": "Abductive Reasoning (ABLkit)", "gap": "Hiányzó rejtett okok feltárása zajos megfigyelésekből"},
@@ -229,6 +233,14 @@ class AGIExperimentLab:
             self.plateau_streak = int(data.get("plateau_streak", 0))
             self.history = list(data.get("history", []))[-20:]
             self.arch_proposals = list(data.get("arch_proposals", []))[-10:]
+            if "cognitive_profile" in data and isinstance(data["cognitive_profile"], dict):
+                self.cognitive_profile.update({str(k): bool(v) for k, v in data["cognitive_profile"].items()})
+            else:
+                self.stage = "STANDARD_COGNITIVE"
+                self.best_score = 0.0
+                self.plateau_streak = 0
+                self.last_failed_cases = []
+                self.arch_proposals = []
             if self.stage == "UNSOLVED_FRONTIER" and self.history and int(self.history[-1].get("total_cases", 0)) == len(self.benchmarks):
                 self.best_score = 0.0
                 self.plateau_streak = 0
@@ -252,6 +264,7 @@ class AGIExperimentLab:
                 "plateau_streak": self.plateau_streak,
                 "history": self.history[-20:],
                 "arch_proposals": self.arch_proposals[-10:],
+                "cognitive_profile": dict(self.cognitive_profile),
             }
             self.state_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception:
@@ -270,7 +283,23 @@ class AGIExperimentLab:
         return text
 
     def _active_benchmarks(self) -> List[Dict[str, Any]]:
+        if self.stage == "STANDARD_COGNITIVE":
+            return self.standard_benchmarks
         return self.frontier_benchmarks if self.stage == "UNSOLVED_FRONTIER" else self.benchmarks
+
+    def get_recommended_reading_query(self) -> str:
+        """Returns a targeted search topic for the first failing standard cognitive benchmark."""
+        topic_map = {
+            "arc_agi": "ARC-AGI few-shot grid rule induction algorithm",
+            "reversal_learning": "Reversal learning Wisconsin Card Sorting set-shifting",
+            "object_permanence": "Piaget object permanence occlusion belief tracking",
+            "dmts_working_memory": "Delayed match to sample working memory distractor",
+            "continual_learning": "Continual learning catastrophic forgetting prevention",
+        }
+        for cat, passed in self.cognitive_profile.items():
+            if not passed and cat in topic_map:
+                return topic_map[cat]
+        return ""
 
     def evaluate_code(self, code: str) -> tuple[float, int, int, List[str]]:
         """Runs candidate code against active-stage AGI benchmarks in SkillSandbox."""
@@ -306,6 +335,8 @@ class AGIExperimentLab:
                 passed += 1
             else:
                 failed.append(f"{b['name']}:got={str(out)[:90]}")
+            if self.stage == "STANDARD_COGNITIVE" and "category" in b:
+                self.cognitive_profile[b["category"]] = bool(ok)
         score = passed / max(1, len(suite))
         return score, passed, len(suite), failed
 
@@ -321,15 +352,26 @@ class AGIExperimentLab:
         try:
             from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest
 
-            stage_specs = (
-                "- `non_monotonic_belief_revision`: bemenet `events: list[{'t': int, 'fact': str}]`, `rules: list[{'if': [...], 'unless': [...], 'conclude': str}]` -> `{'ok': True, 'beliefs': [...]}`.\n"
-                "- `cyclic_planning_with_deletes`: bemenet `start`, `goal`, `actions: list[{'name': str, 'pre': [...], 'add': [...], 'del': [...]}]` -> `{'ok': True, 'plan': [...]}`.\n"
-                "- `numeric_causal_drift_detector`: bemenet `baseline: list[float]`, `current: dict[str, float]` -> `{'ok': True, 'drifted': ['kulcs', ...]}`."
-                if self.stage == "UNSOLVED_FRONTIER"
-                else "- Ha `context.get('task') == 'abductive_root_cause'`: bemenet `observations: list[str]`, `rules: list[{'if': [...], 'then': [...]}]` -> kimenet `{'ok': True, 'cause': '<legjobban illeszkedő rule if elemei>'}`.\n"
-                "- Ha `context.get('task') == 'causal_chain_planning'`: bemenet `start: list[str]`, `goal: list[str]`, `actions: list[{'name': str, 'pre': [...], 'add': [...]}]` -> kimenet `{'ok': True, 'plan': ['akcio_nev_1', ...]}`.\n"
-                "- Ha `context.get('task') == 'contradiction_filter'`: bemenet `obs_a: list['kulcs:érték']`, `obs_b: list['kulcs:érték']` -> kimenet `{'ok': True, 'anomalies': ['eltérő_kulcs', ...]}`."
-            )
+            if self.stage == "STANDARD_COGNITIVE":
+                stage_specs = (
+                    "- `arc_agi_few_shot`: bemenet `train: [{'in': grid, 'out': grid}]`, `test_in: grid` -> `{'ok': True, 'grid': <transzformált 2D lista>}`.\n"
+                    "- `reversal_learning_wcst`: bemenet `trials: [{'color':..,'shape':..,'chosen':..,'reward':0/1}]`, `query: {'color':..,'shape':..}` -> `{'ok': True, 'choice': '<aktuális nyerő szabály értéke a query-ből>'}`.\n"
+                    "- `object_permanence_tracking`: bemenet `events: [{'type': 'place'|'occlude'|'transfer_hidden'|'distractor', ...}]`, `target: str` -> `{'ok': True, 'location': '<végső hely>'}`.\n"
+                    "- `delayed_match_to_sample`: bemenet `sample: {'sig': [...]}`, `candidates: [{'id': str, 'sig': [...]}]` -> `{'ok': True, 'match': '<egyező id>'}`.\n"
+                    "- `continual_learning_retention`: bemenet `task_a: dict`, `task_b: dict`, `query_key: str` -> `{'ok': True, 'answer': '<task_a vagy task_b értéke>'}`."
+                )
+            elif self.stage == "UNSOLVED_FRONTIER":
+                stage_specs = (
+                    "- `non_monotonic_belief_revision`: bemenet `events: list[{'t': int, 'fact': str}]`, `rules: list[{'if': [...], 'unless': [...], 'conclude': str}]` -> `{'ok': True, 'beliefs': [...]}`.\n"
+                    "- `cyclic_planning_with_deletes`: bemenet `start`, `goal`, `actions: list[{'name': str, 'pre': [...], 'add': [...], 'del': [...]}]` -> `{'ok': True, 'plan': [...]}`.\n"
+                    "- `numeric_causal_drift_detector`: bemenet `baseline: list[float]`, `current: dict[str, float]` -> `{'ok': True, 'drifted': ['kulcs', ...]}`."
+                )
+            else:
+                stage_specs = (
+                    "- Ha `context.get('task') == 'abductive_root_cause'`: bemenet `observations: list[str]`, `rules: list[{'if': [...], 'then': [...]}]` -> kimenet `{'ok': True, 'cause': '<legjobban illeszkedő rule if elemei>'}`.\n"
+                    "- Ha `context.get('task') == 'causal_chain_planning'`: bemenet `start: list[str]`, `goal: list[str]`, `actions: list[{'name': str, 'pre': [...], 'add': [...]}]` -> kimenet `{'ok': True, 'plan': ['akcio_nev_1', ...]}`.\n"
+                    "- Ha `context.get('task') == 'contradiction_filter'`: bemenet `obs_a: list['kulcs:érték']`, `obs_b: list['kulcs:érték']` -> kimenet `{'ok': True, 'anomalies': ['eltérő_kulcs', ...]}`."
+                )
             q = (
                 f"Kísérleti fázis: {self.stage} | Megközelítés: {approach}\n"
                 f"Jelenlegi legjobb pontszám: {self.best_score:.0%}\n"
@@ -361,7 +403,20 @@ class AGIExperimentLab:
         candidate_code: Optional[str] = None,
     ) -> ExperimentRecord:
         """Executes one full scientific iteration and updates best_code iff score improves."""
-        if self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
+        if self.stage == "STANDARD_COGNITIVE" and self.best_score >= 1.0:
+            self.stage = "KNOWN_FRONTIER"
+            self.best_score = 0.0
+            self.plateau_streak = 0
+            self.last_failed_cases = []
+            self.arch_proposals = []
+            fa = self.frontier_approaches[0]
+            self.current_approach = fa["name"]
+            self.current_self_gap = fa["gap"]
+        elif self.stage == "STANDARD_COGNITIVE":
+            rec_q = self.get_recommended_reading_query()
+            self.current_approach = "Standard Cognitive Suite (ARC-AGI / Reversal / Permanence / DMTS / Continual)"
+            self.current_self_gap = rec_q or "Állati & AGI sztenderd kognitív képességek önértékelése"
+        elif self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
             self.stage = "UNSOLVED_FRONTIER"
             self.best_score = 0.0
             self.plateau_streak = 0
@@ -425,7 +480,16 @@ class AGIExperimentLab:
             self.best_code = code
             self.plateau_streak = 0
             promoted = True
-            if self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
+            if self.stage == "STANDARD_COGNITIVE" and self.best_score >= 1.0:
+                self.stage = "KNOWN_FRONTIER"
+                self.best_score = 0.0
+                self.plateau_streak = 0
+                self.last_failed_cases = []
+                self.arch_proposals = []
+                fa = self.frontier_approaches[0]
+                self.current_approach = fa["name"]
+                self.current_self_gap = fa["gap"]
+            elif self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
                 self.stage = "UNSOLVED_FRONTIER"
                 self.best_score = 0.0
                 self.plateau_streak = 0
@@ -469,6 +533,8 @@ class AGIExperimentLab:
             "stage": self.stage,
             "current_self_gap": self.current_self_gap,
             "current_approach": self.current_approach,
+            "cognitive_profile": dict(self.cognitive_profile),
+            "recommended_reading": self.get_recommended_reading_query(),
             "best_score": round(self.best_score, 4),
             "best_version": self.best_version,
             "last_score": round(self.last_score, 4),

@@ -30,8 +30,8 @@ document.getElementById('thought').innerText=d.latest_thought||'';
 document.getElementById('epi').innerText=(d.epistemic_query?d.epistemic_query+' — ':'')+(d.epistemic_summary||'');
 document.getElementById('reqs').innerText=(d.dev_requests||[]).join('\\n')||'nincs';
 document.getElementById('teachers').innerText=(d.teacher_replies||[]).join('\\n\\n')||'nincs';
-const el=d.experiment_lab||{};
-document.getElementById('explab').innerText=el.iterations?('Fázis: '+(el.stage||'KNOWN_FRONTIER')+' | Hiányzó képesség: '+(el.current_self_gap||'-')+'\\nMegközelítés: '+(el.current_approach||'-')+' | Legjobb: v'+(el.best_version||0)+' ('+Math.round((el.best_score||0)*100)+'%) | Utolsó: '+Math.round((el.last_score||0)*100)+'%\\nElbukott tesztek: '+((el.last_failed_cases||[]).join(', ')||'nincs')+'\\nStruktúraváltozási javaslatok: '+((el.arch_proposals||[]).map(p=>p.proposal).join(' | ')||'nincs')):'még nincs futott kísérleti iteráció';
+const el=d.experiment_lab||{};const cp=el.cognitive_profile||{};const cpTxt=Object.keys(cp).length?Object.entries(cp).map(([k,v])=>k+':'+(v?'OK':'FAIL')).join(' | '):'-';
+document.getElementById('explab').innerText=el.iterations?('Fázis: '+(el.stage||'STANDARD_COGNITIVE')+' | Kognitív profil: '+cpTxt+'\\nHiányzó képesség: '+(el.current_self_gap||'-')+'\\nMegközelítés: '+(el.current_approach||'-')+' | Legjobb: v'+(el.best_version||0)+' ('+Math.round((el.best_score||0)*100)+'%) | Utolsó: '+Math.round((el.last_score||0)*100)+'%\\nElbukott tesztek: '+((el.last_failed_cases||[]).join(', ')||'nincs')+'\\nStruktúraváltozási javaslatok: '+((el.arch_proposals||[]).map(p=>p.proposal).join(' | ')||'nincs')):'még nincs futott kísérleti iteráció';
 document.getElementById('cam').src='/api/cam.jpg?t='+Date.now();}catch(e){}finally{setTimeout(poll,450);}}
 async function send(){const t=document.getElementById('msg').value;if(!t)return;
 await fetch('/api/say',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})});
