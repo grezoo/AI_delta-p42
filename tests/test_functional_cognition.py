@@ -486,6 +486,32 @@ def test_teacher_exam_loop_grades_and_records_feedback(tmp_path):
     assert len(brain._dev_requests) >= 1
 
 
+def test_v4_improvement_lifecycle_end_to_end(tmp_path):
+    """V4LifecycleManager must track Evidence -> Spec -> Assign -> Implement -> Benchmark -> Verify -> Close."""
+    from nursery.improvement_lifecycle_v4 import V4LifecycleManager
+
+    mgr = V4LifecycleManager(state_path=tmp_path / "v4.json")
+    item = mgr.open_and_assign(
+        component="MEMORY",
+        problem="3 kor utan elvesztett kulcs",
+        proposal="episodic_memory_index",
+        test_id="memory_test_31",
+        expected="AZUR-7319-KAPU",
+        actual="AZUR-7319-KA",
+        score_before=0.60,
+        teacher="antigravity",
+    )
+    assert item["status"] == "ASSIGNED"
+    assert item["teacher"] == "antigravity"
+    assert item["evidence"]["test_id"] == "memory_test_31"
+
+    done_item = mgr.mark_implemented_and_verify(item["id"], score_after=0.92)
+    assert done_item is not None
+    assert done_item["status"] == "CLOSED"
+    assert done_item["comparison"]["improved"] is True
+    assert abs(done_item["comparison"]["delta"] - 0.32) < 1e-4
+
+
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
     from nursery.self_improvement_v3 import V3SelfImprovementPipeline

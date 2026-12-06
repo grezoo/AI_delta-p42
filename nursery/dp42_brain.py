@@ -49,6 +49,7 @@ from memory.episodic_memory import EpisodicMemoryStore
 from memory.semantic_vector_store import SemanticVectorStore
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from nursery.experiment_lab import AGIExperimentLab
+from nursery.improvement_lifecycle_v4 import V4LifecycleManager
 from nursery.self_improvement_v3 import V3SelfImprovementPipeline
 from nursery.teacher_exam import TeacherExamLoop
 from modules.emotion_mapper import EmotionTracker
@@ -269,8 +270,20 @@ class SovereignBrain:
         )
         self._last_experiment_ts: float = 0.0
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
+        self.v4_lifecycle = V4LifecycleManager(state_path=eff_mem_dir / "v4_lifecycle.json")
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
             self.v3_pipeline.backlog.add_item(**item)
+            sb = float(item.get("score_before", 0.0) or 0.0)
+            self.v4_lifecycle.open_and_assign(
+                component=str(item.get("component", "SELF_MODEL")),
+                problem=str(item.get("problem", "")),
+                proposal=str(item.get("proposal", "")),
+                test_id=str(item.get("source", "teacher_exam")),
+                expected=10.0,
+                actual=sb,
+                score_before=sb,
+                teacher="antigravity",
+            )
             self._record_dev_request(
                 f"[{item.get('component', 'SELF_MODEL')}] {item.get('problem', '')} -> Javaslat: {item.get('proposal', '')}",
                 goal="SELF_IMPROVEMENT",
