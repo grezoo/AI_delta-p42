@@ -1254,9 +1254,10 @@ class SovereignBrain:
                     {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 rövid mondatban (személy, tárgyak, fények)."},
                     {"role": "user", "content": content},
                 ]
-                while self._cortex_running and (time.perf_counter() - getattr(self, "_last_human_chat_time", 0.0)) < 5.0:
-                    time.sleep(0.20)
-                with self.gpu_arbiter.slot("VLM"):
+                if not salient_change:
+                    while self._cortex_running and (time.perf_counter() - getattr(self, "_last_human_chat_time", 0.0)) < 3.0:
+                        time.sleep(0.15)
+                with self.gpu_arbiter.slot("VLM", high_priority=bool(salient_change or not self._vis_habituated)):
                     t0 = time.perf_counter()
                     dev = next(self._vlm_model.parameters()).device
                     inp = self._vlm_processor.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt").to(dev)
@@ -2595,13 +2596,15 @@ class SovereignBrain:
         with self._lock:
             if reflex_channel:
                 self._vis_habituated = False
-                self._reflex_wake_pending = True
                 self._last_reflex_trigger = reflex_channel
                 # Boost Maslow Social / Curiosity drive so salient changes draw brief attention
                 self._last_maslow_v[2] = float(min(1.0, max(float(self._last_maslow_v[2]), 0.78)))
                 self._last_maslow_v[3] = float(min(1.0, max(float(self._last_maslow_v[3]), 0.74)))
                 if reflex_channel == "vision_pixel_change":
+                    # Wake VLM first with high GPU priority; Cortex speaks only after VLM sees what changed
                     self._vis_event.set()
+                else:
+                    self._reflex_wake_pending = True
             self._faces_count = int(frame.faces_count)
             self._recognized_person = str(frame.recognized_person or "nincs")
             if self._faces_count > 0 and self._visual_percept and (t_now - self._last_face_saved_at) >= 12.0:

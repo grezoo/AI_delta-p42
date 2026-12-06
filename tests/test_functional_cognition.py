@@ -946,12 +946,12 @@ def test_reflex_trigger_wall_breaks_habituation_and_boosts_maslow(tmp_path):
     brain._vis_habituated = True
     brain._reflex_wake_pending = False
 
-    # Sudden pixel change breaks habituation and boosts Maslow Social/Curiosity
+    # Sudden pixel change breaks habituation, wakes VLM event, and boosts Maslow Social/Curiosity
     v_person = np.ones(48, dtype=np.float32) * 0.25
-    out_vis = brain.step(SensoryFrame(sensory_vec_48d=v_person))
+    brain.step(SensoryFrame(sensory_vec_48d=v_person))
     assert brain._vis_habituated is False
     assert brain._last_reflex_trigger == "vision_pixel_change"
-    assert out_vis.curiosity_triggered is True
+    assert brain._vis_event.is_set() is True
     assert float(brain._last_maslow_v[2]) >= 0.75
 
     # Audio spike also triggers reflex wall immediately (0s startup cooldown)
