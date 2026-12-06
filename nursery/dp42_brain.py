@@ -1031,7 +1031,6 @@ class SovereignBrain:
                     or (now - self._last_human_chat_time) < 15.0
                     or (now - self._last_epistemic_time) < 18.0
                     or not self._skill_queue.empty()
-                    or not self.school_schedule.allow_foraging()
                 ):
                     continue
                 self._last_epistemic_time = now
@@ -1434,10 +1433,13 @@ class SovereignBrain:
                     curr_sum = self.curriculum.summary()
                     sched_snap = self.school_schedule.snapshot()
                     grade_info = CURRICULUM_GRADES.get(int(curr_sum.get("current_grade", 1)), CURRICULUM_GRADES[1])
-                    curr_ctx = (
-                        f"[Tanóra #{sched_snap['lesson']} | Fázis: {sched_snap['phase']} ({int(sched_snap['remaining_s']//60)}p hátra) | "
-                        f"{grade_info['name']} | Energia: {self.homeostasis.energy:.1f}%]\n"
-                    )
+                    if sched_snap.get("enabled"):
+                        curr_ctx = (
+                            f"[Szociális környezet / Iskolai elvárás: Tanóra #{sched_snap['lesson']} | Fázis: {sched_snap['phase']} "
+                            f"({int(sched_snap['remaining_s']//60)}p hátra) | {grade_info['name']} | Energia: {self.homeostasis.energy:.1f}%]\n"
+                        )
+                    else:
+                        curr_ctx = f"[Energia: {self.homeostasis.energy:.1f}%]\n"
                     ctx_head = (
                         f"{resume_hint}"
                         f"{mentor_ctx}"

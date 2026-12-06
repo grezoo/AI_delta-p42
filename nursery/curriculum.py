@@ -102,7 +102,9 @@ class SchoolSchedule:
         study_seconds: float = 20 * 60.0,
         build_seconds: float = 10 * 60.0,
         test_seconds: float = 5 * 60.0,
+        enabled: bool = True,
     ) -> None:
+        self.enabled: bool = bool(enabled)
         self.durations = {
             "STUDY": float(study_seconds),
             "BUILD": float(build_seconds),
@@ -113,6 +115,8 @@ class SchoolSchedule:
         self.phase_started: float = time.time()
 
     def current_phase(self, now: float | None = None) -> str:
+        if not self.enabled:
+            return "FREE"
         t = time.time() if now is None else float(now)
         while (t - self.phase_started) >= self.durations[self.phase]:
             self.phase_started += self.durations[self.phase]
@@ -124,14 +128,14 @@ class SchoolSchedule:
                 self.phase = self.PHASES[idx + 1]
         return self.phase
 
-    def allow_foraging(self) -> bool:
-        return self.current_phase() == "STUDY"
-
     def snapshot(self) -> Dict[str, Any]:
+        if not self.enabled:
+            return {"enabled": False, "lesson": self.lesson_number, "phase": "FREE", "remaining_s": 0.0}
         ph = self.current_phase()
         elapsed = max(0.0, time.time() - self.phase_started)
         remaining = max(0.0, self.durations[ph] - elapsed)
         return {
+            "enabled": True,
             "lesson": self.lesson_number,
             "phase": ph,
             "remaining_s": round(remaining, 1),
