@@ -1,0 +1,7 @@
+torch>=2.2.0
+numpy>=1.26.0
+opencv-python>=4.9.0
+Pillow>=10.0.0
+pytest>=8.0.0
+llama-cpp-python>=0.2.85
+transformers>=4.44.0

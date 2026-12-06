@@ -843,3 +843,37 @@ def test_repair_mode_100_ticks_zero_web_searches(tmp_path, monkeypatch):
     assert brain._blocked_research_count >= 2
     assert last_out is not None and last_out.active_goal == "REPAIR"
     assert brain._active_topic == "Generate experiment for FAIL: 3_learning"
+
+
+def test_p1_sandbox_prefix_stdlib_and_no_circular_import(tmp_path):
+    """P1 fixes: PathGuard rejects sibling prefix paths, sandbox allows stdlib (statistics), no circular import."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+
+    guard = SafetyGuard(workspace_root=tmp_path)
+    sbx_dir = tmp_path / "sandbox"
+    evil_dir = tmp_path / "sandbox_evil"
+    sbx_dir.mkdir()
+    evil_dir.mkdir()
+    ok_evil, _ = guard.check_path_allowed(evil_dir / "payload.py", sandbox_root=sbx_dir)
+    assert ok_evil is False
+
+    # Sandbox must allow stdlib modules such as `statistics`
+    sbx = SkillSandbox(safety_guard=guard)
+    rep = sbx.verify_and_run("import statistics\ndef run(c):\n    return {'mean': statistics.mean([1, 2, 3])}")
+    assert rep.passed is True
+    assert rep.test_results[0]["output"]["mean"] == 2
+
+    # Fresh Python process importing memory.episodic_memory first must NOT raise circular ImportError
+    proc = subprocess.run(
+        [sys.executable, "-c", "from memory.episodic_memory import EpisodicMemoryStore; print(EpisodicMemoryStore.__name__)"],
+        cwd=str(Path(__file__).resolve().parent.parent),
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "EpisodicMemoryStore" in proc.stdout

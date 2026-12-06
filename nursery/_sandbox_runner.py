@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import sysconfig
 import traceback
 
 
@@ -105,7 +106,15 @@ def _apply_windows_job_object(max_mem_bytes: int) -> None:
 
 
 def _install_audit_hook(sandbox_root: Path) -> None:
-    sbx_str = str(sandbox_root.resolve()).lower()
+    sbx_path = sandbox_root.resolve(strict=False)
+    allowed_lib_roots = [Path(sys.executable).resolve(strict=False).parent]
+    for cfg_key in ("stdlib", "platstdlib", "purelib", "platlib"):
+        cfg_val = sysconfig.get_paths().get(cfg_key)
+        if cfg_val:
+            allowed_lib_roots.append(Path(cfg_val).resolve(strict=False))
+    for p_attr in (sys.prefix, sys.base_prefix):
+        if p_attr:
+            allowed_lib_roots.append(Path(p_attr).resolve(strict=False))
 
     def _hook(event: str, args) -> None:
         for pref in _BANNED_AUDIT_PREFIXES:
@@ -119,11 +128,10 @@ def _install_audit_hook(sandbox_root: Path) -> None:
                 p_low = str(p).lower()
                 if any(s in p_low for s in ("user data", "login data", "local state", ".ssh", ".aws", ".env", "cookies", "key4.db")):
                     raise PermissionError(f"Sandbox blocked sensitive path: {p}")
-                if not p_low.startswith(sbx_str):
+                if not p.is_relative_to(sbx_path):
                     if any(w in mode for w in ("w", "a", "x", "+")):
                         raise PermissionError(f"Sandbox blocked write outside sandbox: {p}")
-                    py_prefix = str(Path(sys.executable).resolve().parent).lower()
-                    if not p_low.startswith(py_prefix):
+                    if not any(p.is_relative_to(root) for root in allowed_lib_roots):
                         raise PermissionError(f"Sandbox blocked read outside sandbox: {p}")
             except PermissionError:
                 raise

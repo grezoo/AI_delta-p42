@@ -291,12 +291,12 @@ class SafetyGuard:
                 return False, f"Tiltott felhasználói/rendszer útvonal: {part}"
         if sandbox_root is not None:
             sbx = Path(sandbox_root).resolve(strict=False)
-            if not str(resolved).startswith(str(sbx)):
+            if not resolved.is_relative_to(sbx):
                 return False, "A sandbox folyamat csak a saját izolált könyvtárát érheti el"
         if write:
             for protected in _CORE_CODE_DIRS:
-                p_dir = (self.workspace_root / protected).resolve()
-                if str(resolved).startswith(str(p_dir)):
+                p_dir = (self.workspace_root / protected).resolve(strict=False)
+                if resolved.is_relative_to(p_dir):
                     return False, f"Védett rendszermappa módosítása tilos autonóm módban: {protected}/"
         return True, "OK"
 
