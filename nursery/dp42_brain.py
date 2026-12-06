@@ -952,17 +952,25 @@ class SovereignBrain:
                 noise_sigma = 0.85 * prev_sigma + 0.15 * max(0.12, med_noise * 1.4826)
                 self._vis_noise_sigma = noise_sigma
                 salient_mask = (px_diff > max(0.55, 3.2 * noise_sigma)).astype(np.uint8)
-                n_comp, _, stats, _ = cv2.connectedComponentsWithStats(salient_mask)
+                try:
+                    import cv2  # type: ignore
+                    n_comp, _, stats, _ = cv2.connectedComponentsWithStats(salient_mask)
+                except Exception:
+                    n_comp, stats = 0, None
                 best_patch = None
                 best_energy = 0.0
-                for cid in range(1, n_comp):
-                    cx, cy, cw, ch, carea = stats[cid]
-                    if carea < 3:
-                        continue
-                    en = float(np.mean(px_diff[cy : cy + ch, cx : cx + cw])) * float(carea)
-                    if en > best_energy:
-                        best_energy = en
-                        best_patch = (int(cx), int(cy), int(cw), int(ch))
+                if stats is not None:
+                    for cid in range(1, n_comp):
+                        cx, cy, cw, ch, carea = stats[cid]
+                        if carea < 3:
+                            continue
+                        en = float(np.mean(px_diff[cy : cy + ch, cx : cx + cw])) * float(carea)
+                        if en > best_energy:
+                            best_energy = en
+                            best_patch = (int(cx), int(cy), int(cw), int(ch))
+                elif int(np.sum(salient_mask)) >= 3:
+                    ys, xs = np.where(salient_mask > 0)
+                    best_patch = (int(xs.min()), int(ys.min()), int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1))
                 if best_patch is not None:
                     salient_change = True
                     cx, cy, cw, ch = best_patch
