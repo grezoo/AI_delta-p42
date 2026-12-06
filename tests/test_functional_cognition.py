@@ -552,6 +552,21 @@ def test_goal_validation_protocol_requires_functional_pass(tmp_path):
     assert gv["implementation_test"] and gv["integration_test"] and gv["functional_test"] and gv["success_condition"]
 
 
+def test_microworld_suite_punishes_static_and_rewards_adaptive_core():
+    """Static/hardcoded policy must fail V0-V4 worlds while zero-hardcode AdaptiveDeltaPCoreAgent adapts and wins."""
+    from nursery.world_simulator import AdaptiveDeltaPCoreAgent, MicroWorldSuite
+
+    suite = MicroWorldSuite()
+    static_res = suite.evaluate(lambda obs: obs["actions"][0])
+    adaptive_res = suite.evaluate(AdaptiveDeltaPCoreAgent().decide)
+
+    assert static_res["mean_score"] < 0.50
+    assert adaptive_res["mean_score"] >= 0.70
+    assert adaptive_res["world_scores"]["V0_BoxWorld"] > static_res["world_scores"]["V0_BoxWorld"]
+    assert adaptive_res["world_scores"]["V3_DeceptiveWorld"] > static_res["world_scores"]["V3_DeceptiveWorld"]
+    assert adaptive_res["world_scores"]["V4_CausalNarrative"] > static_res["world_scores"]["V4_CausalNarrative"]
+
+
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
     from nursery.self_improvement_v3 import V3SelfImprovementPipeline

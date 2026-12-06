@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from nursery.cognitive_benchmarks import build_standard_cognitive_benchmarks
 from nursery.skill_sandbox import SkillSandbox, SkillTestCase
+from nursery.world_simulator import AdaptiveDeltaPCoreAgent, MicroWorldSuite
 
 
 @dataclass
@@ -194,6 +195,8 @@ class AGIExperimentLab:
         self.standard_benchmarks = build_standard_cognitive_benchmarks()
         self.benchmarks = _build_agi_benchmark_cases()
         self.frontier_benchmarks = _build_unsolved_frontier_cases()
+        self.world_suite = MicroWorldSuite()
+        self.world_transfer: Dict[str, Any] = self.world_suite.evaluate(AdaptiveDeltaPCoreAgent().decide)
         self.cognitive_profile: Dict[str, bool] = {b["category"]: False for b in self.standard_benchmarks}
 
         self.best_score: float = 0.0
@@ -543,4 +546,5 @@ class AGIExperimentLab:
             "iterations": len(self.history),
             "history": self.history[-5:],
             "arch_proposals": self.arch_proposals[-3:],
+            "world_transfer": self.world_transfer,
         }
