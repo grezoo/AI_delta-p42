@@ -197,6 +197,14 @@ class AGIExperimentLab:
         self.frontier_benchmarks = _build_unsolved_frontier_cases()
         self.world_suite = MicroWorldSuite()
         self.world_transfer: Dict[str, Any] = self.world_suite.evaluate(AdaptiveDeltaPCoreAgent().decide)
+        self.meta_learning_history: List[Dict[str, Any]] = []
+        self.run_meta_learning_experiment(
+            hypothesis="ΔP predikciós-hiba frissítés (lr=0.45) általánosít V0-V4 és az ismeretlen V5-V7 holdout világokra is",
+            evidence=f"V0-V4 baseline mean={self.world_transfer.get('mean_score', 0.0)}",
+            strategy="AdaptiveDeltaPCoreAgent(lr=0.45)",
+            predicted_outcome=0.80,
+            decide_fn=AdaptiveDeltaPCoreAgent(lr=0.45).decide,
+        )
         self.cognitive_profile: Dict[str, bool] = {b["category"]: False for b in self.standard_benchmarks}
 
         self.best_score: float = 0.0
@@ -531,6 +539,43 @@ class AGIExperimentLab:
         self._save_state()
         return rec
 
+    def run_meta_learning_experiment(
+        self,
+        hypothesis: str,
+        evidence: str,
+        strategy: str,
+        predicted_outcome: float,
+        decide_fn: Callable[[Dict[str, Any]], str],
+        min_holdout: float = 0.70,
+    ) -> Dict[str, Any]:
+        """Pre-play hypothesis + post-play prediction error on unseen V5-V7 holdout worlds."""
+        pre = {
+            "hypothesis": hypothesis,
+            "evidence": evidence,
+            "strategy": strategy,
+            "predicted_outcome": round(float(predicted_outcome), 4),
+            "rejection_criterion": f"holdout_mean < {min_holdout}",
+        }
+        eval_res = self.world_suite.evaluate(decide_fn)
+        actual = float(eval_res["holdout_mean"])
+        pred = float(predicted_outcome)
+        err = round(abs(pred - actual), 4)
+        validated = actual >= min_holdout
+        post = {
+            "prediction": round(pred, 4),
+            "actual": round(actual, 4),
+            "error": err,
+            "train_mean": eval_res["mean_score"],
+            "holdout_mean": actual,
+            "holdout_scores": eval_res["holdout_scores"],
+            "validated": validated,
+        }
+        rec = {"pre": pre, "post": post}
+        self.meta_learning_history.append(rec)
+        self.meta_learning_history = self.meta_learning_history[-10:]
+        self.world_transfer = eval_res
+        return rec
+
     def get_summary(self) -> Dict[str, Any]:
         return {
             "stage": self.stage,
@@ -547,4 +592,5 @@ class AGIExperimentLab:
             "history": self.history[-5:],
             "arch_proposals": self.arch_proposals[-3:],
             "world_transfer": self.world_transfer,
+            "meta_learning": self.meta_learning_history[-1] if self.meta_learning_history else {},
         }

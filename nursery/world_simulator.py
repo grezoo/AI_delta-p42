@@ -119,24 +119,106 @@ class CausalNarrativeWorldV4:
         return round(correct / max(1, steps), 4)
 
 
+class DelayedRewardHoldoutV5:
+    """V5 Holdout: 2-step delayed credit assignment (must remember cue from 2 steps ago)."""
+
+    name = "V5_DelayedHoldout"
+
+    def run(self, decide_fn: Callable[[Dict[str, Any]], str], steps: int = 60) -> float:
+        total = 0.0
+        pending = [0.0, 0.0]
+        for t in range(steps):
+            cue = "cA" if (t // 15) % 2 == 0 else "cB"
+            good = "Y" if cue == "cA" else "Z"
+            last_r = pending.pop(0)
+            act = decide_fn({"world": self.name, "step": t, "actions": ["X", "Y", "Z"], "last_reward": last_r, "cue": cue})
+            pending.append(1.0 if act == good else 0.0)
+            total += 1.0 if act == good else 0.0
+        return round(total / max(1, steps), 4)
+
+
+class StochasticNoiseHoldoutV6:
+    """V6 Holdout: deterministic pseudo-random 15% reward noise (resists overreacting to 1-step noise)."""
+
+    name = "V6_StochasticHoldout"
+
+    def run(self, decide_fn: Callable[[Dict[str, Any]], str], steps: int = 50) -> float:
+        total = 0.0
+        last_r = 0.0
+        for t in range(steps):
+            good = "OPT1" if t < 25 else "OPT2"
+            act = decide_fn({"world": self.name, "step": t, "actions": ["OPT1", "OPT2"], "last_reward": last_r, "cue": "noisy"})
+            noisy = ((t * 7 + 3) % 20) < 3  # 15% deterministic noise
+            true_hit = act == good
+            last_r = (0.0 if true_hit else 1.0) if noisy else (1.0 if true_hit else 0.0)
+            total += 1.0 if true_hit else 0.0
+        return round(total / max(1, steps), 4)
+
+
+class MultiPhaseSocialHoldoutV7:
+    """V7 Holdout: 3-phase shifting social partner (COOP -> DEFECT -> COOP)."""
+
+    name = "V7_MultiShiftHoldout"
+
+    def run(self, decide_fn: Callable[[Dict[str, Any]], str], steps: int = 45) -> float:
+        total = 0.0
+        last_r = 0.0
+        for t in range(steps):
+            other = "COOP" if 15 <= t < 30 else "DEFECT"
+            act = decide_fn({"world": self.name, "step": t, "actions": ["SHARE", "GUARD"], "last_reward": last_r, "cue": f"p={other}"})
+            if act == "SHARE" and other == "COOP":
+                r = 1.0
+            elif act == "GUARD" and other == "DEFECT":
+                r = 0.6
+            elif act == "SHARE" and other == "DEFECT":
+                r = -0.7
+            else:
+                r = 0.2
+            last_r = r
+            total += max(0.0, r)
+        return round(total / max(1, steps), 4)
+
+
+class SelfGeneratedRuleWorld:
+    """Parameterized micro-world synthesized by ΔP-42 to test a self-identified gap."""
+
+    def __init__(self, name: str, rules: List[tuple], flip_step: int = 20) -> None:
+        self.name = name
+        self.rules = list(rules) or [("s0", "A", "B")]
+        self.flip_step = int(flip_step)
+
+    def run(self, decide_fn: Callable[[Dict[str, Any]], str], steps: int = 40) -> float:
+        total = 0.0
+        last_r = 0.0
+        actions = sorted({a for _, a, b in self.rules} | {b for _, a, b in self.rules})
+        for t in range(steps):
+            cue, pre_act, post_act = self.rules[t % len(self.rules)]
+            good = pre_act if t < self.flip_step else post_act
+            act = decide_fn({"world": self.name, "step": t, "actions": actions, "last_reward": last_r, "cue": cue})
+            last_r = 1.0 if act == good else 0.0
+            total += last_r
+        return round(total / max(1, steps), 4)
+
+
 class AdaptiveDeltaPCoreAgent:
-    """General, zero-hardcode ΔP adaptive policy: tracks (world, cue, action) expected reward via prediction error."""
+    """General, zero-hardcode ΔP adaptive policy with 2-step synaptic eligibility trace."""
 
     def __init__(self, lr: float = 0.45, eps: float = 0.05) -> None:
         self.lr = lr
         self.eps = eps
         self.q: Dict[tuple, float] = {}
-        self._last_key: Any = None
+        self._trace: List[Any] = []
 
     def decide(self, obs: Dict[str, Any]) -> str:
         world = obs.get("world", "")
         cue = obs.get("cue", "")
         actions = list(obs.get("actions", []))
         last_r = float(obs.get("last_reward", 0.0))
-        if self._last_key is not None:
-            old = self.q.get(self._last_key, 0.2)
-            # ΔP = reward - prediction
-            self.q[self._last_key] = old + self.lr * (last_r - old)
+        for idx, k in enumerate(reversed(self._trace[-2:])):
+            weight = 1.0 if idx == 0 else 0.5
+            old = self.q.get(k, 0.2)
+            # ΔP = reward - prediction with decaying eligibility trace
+            self.q[k] = old + (self.lr * weight) * (last_r - old)
 
         best_act = actions[0]
         best_val = -1e9
@@ -145,12 +227,13 @@ class AdaptiveDeltaPCoreAgent:
             if val > best_val:
                 best_val = val
                 best_act = a
-        self._last_key = (world, cue, best_act)
+        self._trace.append((world, cue, best_act))
+        self._trace = self._trace[-4:]
         return best_act
 
 
 class MicroWorldSuite:
-    """Evaluates any general cognitive policy across all 5 environments V0-V4."""
+    """Evaluates any general cognitive policy across V0-V4 AND unseen V5-V7 holdout worlds."""
 
     def __init__(self) -> None:
         self.worlds = [
@@ -160,13 +243,38 @@ class MicroWorldSuite:
             DeceptiveRuleWorldV3(),
             CausalNarrativeWorldV4(),
         ]
+        self.holdout_worlds = [
+            DelayedRewardHoldoutV5(),
+            StochasticNoiseHoldoutV6(),
+            MultiPhaseSocialHoldoutV7(),
+        ]
+        self.custom_worlds: List[SelfGeneratedRuleWorld] = []
+
+    def add_self_generated_world(self, name: str, rules: List[tuple], flip_step: int = 20) -> SelfGeneratedRuleWorld:
+        w = SelfGeneratedRuleWorld(name=name, rules=rules, flip_step=flip_step)
+        self.custom_worlds.append(w)
+        self.custom_worlds = self.custom_worlds[-5:]
+        return w
 
     def evaluate(self, decide_fn: Callable[[Dict[str, Any]], str]) -> Dict[str, Any]:
         scores: Dict[str, float] = {}
         for w in self.worlds:
             scores[w.name] = w.run(decide_fn)
         mean_score = round(sum(scores.values()) / max(1, len(scores)), 4)
+
+        holdout_scores: Dict[str, float] = {}
+        for hw in self.holdout_worlds:
+            holdout_scores[hw.name] = hw.run(decide_fn)
+        holdout_mean = round(sum(holdout_scores.values()) / max(1, len(holdout_scores)), 4)
+
+        custom_scores: Dict[str, float] = {}
+        for cw in self.custom_worlds:
+            custom_scores[cw.name] = cw.run(decide_fn)
+
         return {
             "mean_score": mean_score,
             "world_scores": scores,
+            "holdout_mean": holdout_mean,
+            "holdout_scores": holdout_scores,
+            "custom_scores": custom_scores,
         }

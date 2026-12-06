@@ -565,6 +565,43 @@ def test_microworld_suite_punishes_static_and_rewards_adaptive_core():
     assert adaptive_res["world_scores"]["V0_BoxWorld"] > static_res["world_scores"]["V0_BoxWorld"]
     assert adaptive_res["world_scores"]["V3_DeceptiveWorld"] > static_res["world_scores"]["V3_DeceptiveWorld"]
     assert adaptive_res["world_scores"]["V4_CausalNarrative"] > static_res["world_scores"]["V4_CausalNarrative"]
+    # Unseen V5-V7 holdout worlds
+    assert static_res["holdout_mean"] < 0.55
+    assert adaptive_res["holdout_mean"] >= 0.70
+
+
+def test_meta_learning_hypothesis_and_self_generated_world(tmp_path):
+    """ExperimentLab must enforce pre-play hypothesis, measure post-play holdout error, and support self-generated worlds."""
+    from nursery.experiment_lab import AGIExperimentLab
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+    from nursery.world_simulator import AdaptiveDeltaPCoreAgent
+
+    guard = SafetyGuard(workspace_root=tmp_path)
+    sbx = SkillSandbox(safety_guard=guard, timeout_s=4.0)
+    lab = AGIExperimentLab(sandbox=sbx, state_path=tmp_path / "ml_state.json")
+
+    # Self-generated custom world
+    lab.world_suite.add_self_generated_world("SelfGen_Flip", [("s1", "ALPHA", "BETA"), ("s2", "BETA", "ALPHA")], flip_step=20)
+    bad = lab.run_meta_learning_experiment(
+        hypothesis="Statikus első opció",
+        evidence="baseline",
+        strategy="static_first",
+        predicted_outcome=0.80,
+        decide_fn=lambda obs: obs["actions"][0],
+    )
+    assert bad["post"]["validated"] is False
+    assert bad["post"]["error"] > 0.20
+
+    good = lab.run_meta_learning_experiment(
+        hypothesis="ΔP predikciós-hiba frissítés általánosít V5-V7 holdout világokra",
+        evidence="V0-V4 mean > 0.85",
+        strategy="AdaptiveDeltaPCoreAgent",
+        predicted_outcome=0.80,
+        decide_fn=AdaptiveDeltaPCoreAgent().decide,
+    )
+    assert good["post"]["validated"] is True
+    assert "SelfGen_Flip" in good["post"] or "SelfGen_Flip" in lab.world_transfer["custom_scores"]
 
 
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
