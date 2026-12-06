@@ -9,6 +9,7 @@ Closes the real scientific loop:
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,6 +125,54 @@ def _build_agi_benchmark_cases() -> List[Dict[str, Any]]:
     ]
 
 
+def _build_unsolved_frontier_cases() -> List[Dict[str, Any]]:
+    """Stage-2 open AGI frontier benchmarks: non-monotonic revision, delete-effect planning, drift."""
+    return [
+        {
+            "name": "frontier_1_non_monotonic_revision",
+            "input": {
+                "task": "non_monotonic_belief_revision",
+                "events": [
+                    {"t": 1, "fact": "bird"},
+                    {"t": 2, "fact": "penguin"},
+                ],
+                "rules": [
+                    {"if": ["bird"], "unless": ["penguin"], "conclude": "can_fly"},
+                    {"if": ["penguin"], "unless": [], "conclude": "swims"},
+                ],
+            },
+            "check": lambda out: isinstance(out, dict)
+            and "swims" in list(out.get("beliefs", []))
+            and "can_fly" not in list(out.get("beliefs", [])),
+        },
+        {
+            "name": "frontier_2_delete_effect_planning",
+            "input": {
+                "task": "cyclic_planning_with_deletes",
+                "start": ["at_home", "has_key"],
+                "goal": ["door_open", "at_lab"],
+                "actions": [
+                    {"name": "drop_key", "pre": ["has_key"], "add": ["key_on_floor"], "del": ["has_key"]},
+                    {"name": "unlock_door", "pre": ["at_home", "has_key"], "add": ["door_open"], "del": ["has_key"]},
+                    {"name": "walk_to_lab", "pre": ["door_open"], "add": ["at_lab"], "del": ["at_home"]},
+                ],
+            },
+            "check": lambda out: isinstance(out, dict)
+            and list(out.get("plan", [])) == ["unlock_door", "walk_to_lab"],
+        },
+        {
+            "name": "frontier_3_numeric_drift_detector",
+            "input": {
+                "task": "numeric_causal_drift_detector",
+                "baseline": [10.0, 10.2, 9.8, 10.1, 9.9],
+                "current": {"sensor_a": 10.1, "sensor_b": 18.5},
+            },
+            "check": lambda out: isinstance(out, dict)
+            and list(out.get("drifted", [])) == ["sensor_b"],
+        },
+    ]
+
+
 class AGIExperimentLab:
     """Runs iterative read -> implement -> benchmark -> debate -> evolve cycles."""
 
@@ -141,6 +190,7 @@ class AGIExperimentLab:
         self.dev_advisor = dev_advisor
         self.teacher_inbox_fn = teacher_inbox_fn
         self.benchmarks = _build_agi_benchmark_cases()
+        self.frontier_benchmarks = _build_unsolved_frontier_cases()
 
         self.best_score: float = 0.0
         self.best_version: int = 0
@@ -179,6 +229,10 @@ class AGIExperimentLab:
             self.plateau_streak = int(data.get("plateau_streak", 0))
             self.history = list(data.get("history", []))[-20:]
             self.arch_proposals = list(data.get("arch_proposals", []))[-10:]
+            if self.stage == "UNSOLVED_FRONTIER" and self.history and int(self.history[-1].get("total_cases", 0)) == len(self.benchmarks):
+                self.best_score = 0.0
+                self.plateau_streak = 0
+                self.last_failed_cases = []
         except Exception:
             pass
 
@@ -206,16 +260,23 @@ class AGIExperimentLab:
     @staticmethod
     def _extract_code(raw: str) -> str:
         text = str(raw or "").strip()
+        text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
+        if "<think>" in text.lower() and "```" not in text:
+            return ""
         if "```python" in text:
             text = text.split("```python", 1)[1].split("```", 1)[0].strip()
         elif "```" in text:
             text = text.split("```", 1)[1].split("```", 1)[0].strip()
         return text
 
+    def _active_benchmarks(self) -> List[Dict[str, Any]]:
+        return self.frontier_benchmarks if self.stage == "UNSOLVED_FRONTIER" else self.benchmarks
+
     def evaluate_code(self, code: str) -> tuple[float, int, int, List[str]]:
-        """Runs candidate code against all AGI benchmarks in SkillSandbox."""
+        """Runs candidate code against active-stage AGI benchmarks in SkillSandbox."""
+        suite = self._active_benchmarks()
         if not code or "def run" not in code:
-            return 0.0, 0, len(self.benchmarks), ["no_run_function"]
+            return 0.0, 0, len(suite), ["no_run_function"]
         tcs = [
             SkillTestCase(
                 name=b["name"],
@@ -223,15 +284,15 @@ class AGIExperimentLab:
                 expected_keys=["ok"],
                 expected_ok=True,
             )
-            for b in self.benchmarks
+            for b in suite
         ]
         rep = self.sandbox.verify_and_run(code, test_cases=tcs, include_robustness_probe=False)
         if not rep.test_results:
-            return 0.0, 0, len(self.benchmarks), [rep.error_signature or "sandbox_error"]
+            return 0.0, 0, len(suite), [rep.error_signature or "sandbox_error"]
 
         passed = 0
         failed: List[str] = []
-        for idx, b in enumerate(self.benchmarks):
+        for idx, b in enumerate(suite):
             if idx >= len(rep.test_results):
                 failed.append(f"{b['name']}:missing_result")
                 continue
@@ -245,8 +306,8 @@ class AGIExperimentLab:
                 passed += 1
             else:
                 failed.append(f"{b['name']}:got={str(out)[:90]}")
-        score = passed / max(1, len(self.benchmarks))
-        return score, passed, len(self.benchmarks), failed
+        score = passed / max(1, len(suite))
+        return score, passed, len(suite), failed
 
     def _ask_teachers_for_iteration(
         self,
@@ -260,8 +321,17 @@ class AGIExperimentLab:
         try:
             from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest
 
+            stage_specs = (
+                "- `non_monotonic_belief_revision`: bemenet `events: list[{'t': int, 'fact': str}]`, `rules: list[{'if': [...], 'unless': [...], 'conclude': str}]` -> `{'ok': True, 'beliefs': [...]}`.\n"
+                "- `cyclic_planning_with_deletes`: bemenet `start`, `goal`, `actions: list[{'name': str, 'pre': [...], 'add': [...], 'del': [...]}]` -> `{'ok': True, 'plan': [...]}`.\n"
+                "- `numeric_causal_drift_detector`: bemenet `baseline: list[float]`, `current: dict[str, float]` -> `{'ok': True, 'drifted': ['kulcs', ...]}`."
+                if self.stage == "UNSOLVED_FRONTIER"
+                else "- Ha `context.get('task') == 'abductive_root_cause'`: bemenet `observations: list[str]`, `rules: list[{'if': [...], 'then': [...]}]` -> kimenet `{'ok': True, 'cause': '<legjobban illeszkedő rule if elemei>'}`.\n"
+                "- Ha `context.get('task') == 'causal_chain_planning'`: bemenet `start: list[str]`, `goal: list[str]`, `actions: list[{'name': str, 'pre': [...], 'add': [...]}]` -> kimenet `{'ok': True, 'plan': ['akcio_nev_1', ...]}`.\n"
+                "- Ha `context.get('task') == 'contradiction_filter'`: bemenet `obs_a: list['kulcs:érték']`, `obs_b: list['kulcs:érték']` -> kimenet `{'ok': True, 'anomalies': ['eltérő_kulcs', ...]}`."
+            )
             q = (
-                f"Kísérleti megközelítés: {approach}\n"
+                f"Kísérleti fázis: {self.stage} | Megközelítés: {approach}\n"
                 f"Jelenlegi legjobb pontszám: {self.best_score:.0%}\n"
                 f"Elbukott benchmark esetek: {failed_cases[:4]}\n"
                 f"Olvasmány: {reading_context[:300]}\n"
@@ -270,9 +340,7 @@ class AGIExperimentLab:
                 "Mondd meg röviden, miért bukott el a fenti eseteken, és írj egy javított, stdlib-only "
                 "`def run(context: dict) -> dict` Python megoldást (TILOS konstans példalistát beégetni, a `context` kulcsaiból számolj!):\n"
                 "- Mindig legyen `'ok': True` a dictben (NE `'status': 'success'`).\n"
-                "- Ha `context.get('task') == 'abductive_root_cause'`: bemenet `observations: list[str]`, `rules: list[{'if': [...], 'then': [...]}]` -> kimenet `{'ok': True, 'cause': '<legjobban illeszkedő rule if elemei>'}`.\n"
-                "- Ha `context.get('task') == 'causal_chain_planning'`: bemenet `start: list[str]`, `goal: list[str]`, `actions: list[{'name': str, 'pre': [...], 'add': [...]}]` -> kimenet `{'ok': True, 'plan': ['akcio_nev_1', ...]}`.\n"
-                "- Ha `context.get('task') == 'contradiction_filter'`: bemenet `obs_a: list['kulcs:érték']`, `obs_b: list['kulcs:érték']` -> kimenet `{'ok': True, 'anomalies': ['eltérő_kulcs', ...]}`."
+                f"{stage_specs}"
             )
             resp = self.dev_advisor.ask(
                 AdvisorRequest(
@@ -295,7 +363,10 @@ class AGIExperimentLab:
         """Executes one full scientific iteration and updates best_code iff score improves."""
         if self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
             self.stage = "UNSOLVED_FRONTIER"
-            self.current_approach = "Open AGI Frontier: Non-Monotonic & Cross-Domain Transfer"
+            self.best_score = 0.0
+            self.plateau_streak = 0
+            self.last_failed_cases = []
+            self.current_approach = "Open AGI Frontier: Non-Monotonic & Delete-Effect Planning"
             self.current_self_gap = "Ismert benchmarkok 100%-on teljesítve -> nyitott, tudósok által megoldatlan AGI-problémák kutatása"
         elif self.stage == "KNOWN_FRONTIER":
             fa = self.frontier_approaches[self.frontier_index % len(self.frontier_approaches)]
@@ -356,7 +427,10 @@ class AGIExperimentLab:
             promoted = True
             if self.stage == "KNOWN_FRONTIER" and self.best_score >= 1.0:
                 self.stage = "UNSOLVED_FRONTIER"
-                self.current_approach = "Open AGI Frontier: Non-Monotonic & Cross-Domain Transfer"
+                self.best_score = 0.0
+                self.plateau_streak = 0
+                self.last_failed_cases = []
+                self.current_approach = "Open AGI Frontier: Non-Monotonic & Delete-Effect Planning"
                 self.current_self_gap = "Ismert benchmarkok 100%-on teljesítve -> nyitott, tudósok által megoldatlan AGI-problémák kutatása"
         else:
             self.plateau_streak += 1

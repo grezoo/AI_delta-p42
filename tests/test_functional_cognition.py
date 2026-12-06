@@ -270,5 +270,27 @@ def run(context: dict) -> dict:
     assert r4.promoted is True
     assert r4.score == 1.0
     assert lab.best_version == 4
-    assert lab.best_score == 1.0
     assert lab.stage == "UNSOLVED_FRONTIER"
+    assert lab.best_score == 0.0  # Reset for Stage-2 UNSOLVED_FRONTIER benchmarks
+
+
+def test_skill_synthesizer_strips_unclosed_think_tags(tmp_path):
+    """Unclosed <think> prose from Qwen3 must never be fed into ast.parse as syntax_error."""
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+    from nursery.skill_registry import SkillRegistry
+    from nursery.skill_synthesizer import SkillSynthesizer
+
+    guard = SafetyGuard(workspace_root=tmp_path)
+    sbx = SkillSandbox(safety_guard=guard, timeout_s=3.0)
+    reg = SkillRegistry(skills_root=tmp_path / "skills", sandbox=sbx, safety_guard=guard)
+    synth = SkillSynthesizer(
+        registry=reg,
+        sandbox=sbx,
+        safety_guard=guard,
+        cortex_generate_fn=lambda p: "<think>\nOkay, let's tackle this problem. The user wants a Python module...",
+    )
+    ok, msg, rep = synth.synthesize_and_verify("think strip test", skill_id="think_strip_fn")
+    assert ok is False
+    assert "generation_failed_no_boilerplate" in (rep.error_signature or "")
+    assert "syntax_error" not in (rep.error_signature or "")

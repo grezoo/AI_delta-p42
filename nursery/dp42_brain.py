@@ -497,8 +497,8 @@ class SovereignBrain:
             with self._llm_lock_ctx(high_priority=False):
                 resp = self._llm.create_chat_completion(
                     messages=[
-                        {"role": "system", "content": "Írj tiszta, biztonságos Python függvényt (`SKILL_META` + `def run(context: dict) -> dict`) kizárólag stdlib modulokkal."},
-                        {"role": "user", "content": prompt[:2200]},
+                        {"role": "system", "content": "/no_think\nÍrj tiszta, biztonságos Python függvényt (`SKILL_META` + `def run(context: dict) -> dict`) kizárólag stdlib modulokkal."},
+                        {"role": "user", "content": "/no_think\n" + prompt[:2200]},
                     ],
                     max_tokens=220 if not self._llm_uses_gpu else 720,
                     temperature=0.2,

@@ -45,6 +45,9 @@ class SkillSynthesizer:
     @staticmethod
     def _extract_python_block(raw: str) -> str:
         text = (raw or "").strip()
+        text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
+        if "<think>" in text.lower() and "```" not in text:
+            return ""
         m = re.search(r"```(?:python)?\s*(.*?)```", text, re.DOTALL | re.IGNORECASE)
         if m:
             return m.group(1).strip()
