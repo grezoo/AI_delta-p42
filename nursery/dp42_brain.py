@@ -939,18 +939,35 @@ class SovereignBrain:
             if float(np.mean(latest_fr)) < 5.0:
                 self._publish_packet("VisualCortex", "Thalamus", "Sötét / fekete kamerakép (nincs látható fény vagy le van takarva a kamera).")
                 continue
-            # Downsample grayscale 24x32 for structural novelty detection (no VLM spam on static wall)
-            gray_small = np.mean(latest_fr[::10, ::10, :3], axis=2) if latest_fr.ndim == 3 else latest_fr[::10, ::10]
-            if self._habituated_frame_small is not None and self._habituated_frame_small.shape == gray_small.shape:
-                px_diff = np.abs(gray_small.astype(np.float32) - self._habituated_frame_small.astype(np.float32))
-                vis_diff = float(np.mean(px_diff) / 255.0)
-                active_ratio = float(np.mean(px_diff > 20.0))
+            # Adaptive Retinal Peripheral Detector (EMA background + noise sigma) + Fovea Saccade Crop
+            gray_small = np.mean(latest_fr[::8, ::8, :3], axis=2) if latest_fr.ndim == 3 else latest_fr[::8, ::8]
+            gray_f = gray_small.astype(np.float32)
+            fovea_box = None
+            salient_change = False
+            if self._habituated_frame_small is not None and self._habituated_frame_small.shape == gray_f.shape:
+                px_diff = np.abs(gray_f - self._habituated_frame_small)
+                med_noise = float(np.median(px_diff))
+                prev_sigma = float(getattr(self, "_vis_noise_sigma", 4.0))
+                noise_sigma = 0.85 * prev_sigma + 0.15 * max(2.0, med_noise * 1.4826)
+                self._vis_noise_sigma = noise_sigma
+                salient_mask = px_diff > max(12.0, 3.5 * noise_sigma)
+                ys, xs = np.where(salient_mask)
+                if len(ys) >= 4:
+                    salient_change = True
+                    h_s, w_s = gray_f.shape
+                    H, W = latest_fr.shape[:2]
+                    y0 = max(0, int((int(ys.min()) / max(1, h_s)) * H) - 24)
+                    y1 = min(H, int(((int(ys.max()) + 1) / max(1, h_s)) * H) + 24)
+                    x0 = max(0, int((int(xs.min()) / max(1, w_s)) * W) - 24)
+                    x1 = min(W, int(((int(xs.max()) + 1) / max(1, w_s)) * W) + 24)
+                    if (y1 - y0) >= 24 and (x1 - x0) >= 24 and ((y1 - y0) * (x1 - x0)) < 0.75 * H * W:
+                        fovea_box = (x0, y0, x1, y1)
+                self._habituated_frame_small = 0.75 * self._habituated_frame_small + 0.25 * gray_f
             else:
-                vis_diff = 1.0
-                active_ratio = 1.0
-            self._habituated_frame_small = gray_small.astype(np.float32)
-            # Only invoke VLM if frame physically changed (global or local patch) OR 18s slow periodic refresh
-            if vis_diff < 0.018 and active_ratio < 0.025 and (now - self._last_vlm_eval_ts) < 18.0 and self._visual_percept:
+                salient_change = True
+                self._habituated_frame_small = gray_f
+            # Only invoke VLM if adaptive retinal salience triggers OR 18s slow periodic refresh
+            if (not salient_change) and (now - self._last_vlm_eval_ts) < 18.0 and self._visual_percept:
                 with self._lock:
                     self._vis_habituated = True
                 continue
@@ -966,8 +983,16 @@ class SovereignBrain:
                     p = Image.fromarray(fr.astype(np.uint8)).convert("RGB")
                     p.thumbnail((448, 448))
                     pil_frames.append(p)
+                if fovea_box is not None:
+                    x0, y0, x1, y1 = fovea_box
+                    crop_arr = latest_fr[y0:y1, x0:x1]
+                    if crop_arr.size > 0:
+                        p_crop = Image.fromarray(crop_arr.astype(np.uint8)).convert("RGB")
+                        p_crop.thumbnail((448, 448))
+                        pil_frames.append(p_crop)
                 content = [{"type": "image", "image": p} for p in pil_frames]
-                content.append({"type": "text", "text": "Kezdd így: A kamerán látom és pontosan nevezd meg a személyt, a szoba hátterét (fal, polc, bútor) és a tárgyakat! Ne használj idézőjelet."})
+                focus_hint = " (Az utolsó kép a mozgó sziluett kinagyított fókusza!)" if fovea_box is not None else ""
+                content.append({"type": "text", "text": f"Kezdd így: A kamerán látom és pontosan nevezd meg a személyt, a szoba/utca hátterét és a mozgó tárgyakat{focus_hint}! Ne használj idézőjelet."})
                 msgs = [
                     {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 mondatban (személy, tárgyak, fények), költői képek nélkül."},
                     {"role": "user", "content": content},
