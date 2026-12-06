@@ -8,6 +8,7 @@ replenishes it.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any, Dict
@@ -43,15 +44,23 @@ class HomeostasisBudget:
             self.last_updated = time.time()
             return self.energy
 
-    def is_hungry(self) -> bool:
+    def hunger_drive(self) -> float:
+        """Continuous hypothalamic allostatic urgency (0.0..1.0) around adaptive set-point."""
         with self._lock:
-            return self.energy < self.low_threshold
+            demand_shift = min(15.0, max(0.0, (self.total_spent - self.total_earned) * 0.15))
+            set_point = self.low_threshold + demand_shift
+            return round(1.0 / (1.0 + math.exp((self.energy - set_point) / 8.0)), 4)
+
+    def is_hungry(self) -> bool:
+        return self.hunger_drive() >= 0.5
 
     def snapshot(self) -> Dict[str, Any]:
+        drive = self.hunger_drive()
         with self._lock:
             return {
                 "energy": self.energy,
-                "hungry": self.energy < self.low_threshold,
+                "hungry": drive >= 0.5,
+                "hunger_drive": drive,
                 "low_threshold": self.low_threshold,
                 "last_event": self.last_event,
                 "total_earned": self.total_earned,

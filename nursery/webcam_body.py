@@ -66,6 +66,8 @@ class AudioEar:
         self._running = False
         self._stream = None
         self._whisper = None
+        self._noise_mu: float = float(vad_threshold) * 0.5
+        self._noise_sigma: float = float(vad_threshold) * 0.25
 
     def start(self) -> None:
         try:
@@ -95,15 +97,20 @@ class AudioEar:
                 rms = float(np.sqrt(np.mean(mono * mono)))
                 peak = float(np.max(np.abs(mono)))
                 self.current_rms = rms
-                if peak >= 0.25:
+                # Olivocochlear efferent adaptive noise-floor tracking
+                adaptive_vad = max(self.vad_threshold * 0.5, self._noise_mu + 3.0 * self._noise_sigma)
+                if rms < adaptive_vad:
+                    self._noise_mu = 0.96 * self._noise_mu + 0.04 * rms
+                    self._noise_sigma = 0.96 * self._noise_sigma + 0.04 * max(0.001, abs(rms - self._noise_mu))
+                if peak >= max(0.20, adaptive_vad * 8.0):
                     self.acoustic_event = "hirtelen zaj / koppantás"
-                elif rms >= 0.03:
+                elif rms >= adaptive_vad * 2.5:
                     self.acoustic_event = "élénk beszéd / hang"
-                elif rms >= self.vad_threshold:
+                elif rms >= adaptive_vad:
                     self.acoustic_event = "halk hang / beszéd"
                 else:
                     self.acoustic_event = "csend"
-                if rms >= self.vad_threshold:
+                if rms >= adaptive_vad:
                     with lock:
                         buf.append(mono)
                         last_voice = time.perf_counter()

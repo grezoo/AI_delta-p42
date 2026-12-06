@@ -149,16 +149,19 @@ class SelfPolicyEngine:
                 p.updated_ts = now
                 changed = True
                 if positive:
-                    p.confidence = round(min(0.98, p.confidence + 0.05), 3)
                     p.failures = max(0, p.failures - 1)
                 else:
                     p.failures += 1
-                    p.confidence = round(max(0.05, p.confidence - 0.14), 3)
-                    if p.failures >= 3 and p.confidence < 0.35:
-                        p.active = False
-                        self.rewrite_count += 1
-                        self.last_rewrite_reason = f"sikertelen szabály lekapcsolva ({error_reason[:60] or p.policy_id})"
-                        retired.append(p)
+                # Contextual Bayesian Beta-Bernoulli posterior: alpha/(alpha+beta)
+                succ = max(0, p.hits - p.failures)
+                alpha = 2.0 + float(succ)
+                beta = 1.5 + float(p.failures)
+                p.confidence = round(max(0.05, min(0.98, alpha / (alpha + beta))), 3)
+                if not positive and p.failures >= 3 and p.confidence < 0.35:
+                    p.active = False
+                    self.rewrite_count += 1
+                    self.last_rewrite_reason = f"sikertelen szabály lekapcsolva ({error_reason[:60] or p.policy_id})"
+                    retired.append(p)
         if changed:
             self.save()
         return retired

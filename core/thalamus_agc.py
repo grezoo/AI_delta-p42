@@ -36,6 +36,8 @@ class ThalamusAGC:
         self.k_agc = float(k_agc)
         self._last_delta: float = 0.0
         self._last_g_channels = np.ones(64, dtype=np.float32)
+        self._mu_delta: float = float(epsilon) * 0.5
+        self._sigma_delta: float = float(epsilon) * 0.25
 
     def _compute_trn_mask(self, n: int, V: np.ndarray, theta: float, attention_mask: Optional[np.ndarray]) -> np.ndarray:
         """Thalamic Reticular Nucleus (TRN) top-down + Maslow-biased sensory gate."""
@@ -83,8 +85,12 @@ class ThalamusAGC:
             g_chan = np.ones(max(64, n), dtype=np.float32)
             g_chan[:n] = per_ch.astype(np.float32)
 
+        # LC-NE / TRN adaptive surprise gate over running mismatch distribution
+        self._mu_delta = 0.92 * self._mu_delta + 0.08 * delta
+        self._sigma_delta = 0.92 * self._sigma_delta + 0.08 * max(1e-4, abs(delta - self._mu_delta))
+        adaptive_eps = max(self.epsilon * 0.5, min(self.epsilon * 1.8, self._mu_delta + 1.8 * self._sigma_delta))
         g_agc = float(1.0 / (1.0 + self.k_agc * delta))
-        emit_ping = bool((delta >= self.epsilon) and not is_sleeping)
+        emit_ping = bool((delta >= adaptive_eps) and not is_sleeping)
         bypass_active = not emit_ping
         self._last_delta = delta
         self._last_g_channels = g_chan
