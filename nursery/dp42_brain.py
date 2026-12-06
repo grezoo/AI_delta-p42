@@ -1547,8 +1547,8 @@ class SovereignBrain:
 
                     if not thought and self._llm is not None:
                         no_think_suffix = "\n/no_think" if (self._gguf_path and "qwen3" in self._gguf_path.name.lower()) else ""
-                        gen_tokens = 220 if (is_complex and not self._llm_uses_gpu) else (
-                            520 if is_complex else (160 if reason == "text_input" else 110)
+                        gen_tokens = 280 if (is_complex and not self._llm_uses_gpu) else (
+                            640 if is_complex else (300 if reason == "text_input" else 260)
                         )
                         with self._llm_lock_ctx(high_priority=(reason == "text_input")):
                             resp = self._llm.create_chat_completion(
