@@ -25,11 +25,13 @@ class TeacherExamLoop:
         respond_fn: Callable[[str, str, str], Dict[str, Any]],
         state_path: Optional[Path] = None,
         on_feedback: Optional[Callable[[str], None]] = None,
+        on_backlog: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> None:
         self.dev_advisor = dev_advisor
         self.respond_fn = respond_fn
         self.state_path = Path(state_path) if state_path else Path("data/memory/teacher_exam_state.json")
         self.on_feedback = on_feedback
+        self.on_backlog = on_backlog
         self.exams: List[Dict[str, Any]] = []
         self.last_exam: Dict[str, Any] = {}
         self._load_state()
@@ -136,6 +138,7 @@ class TeacherExamLoop:
                 pass
 
         avg = round(sum(int(scores[k]) for k in ("memory", "abstraction", "self_reflection", "consistency", "identity")) / 5.0, 2)
+        prev_avg = float(self.last_exam.get("avg_score", avg)) if self.last_exam else avg
         record = {
             "ts": time.time(),
             "key": key,
@@ -143,6 +146,9 @@ class TeacherExamLoop:
             "has_self_critique": has_self_critique,
             "scores": scores,
             "avg_score": avg,
+            "score_before": prev_avg,
+            "score_after": avg,
+            "delta": round(avg - prev_avg, 2),
             "weakest": weakest,
             "improvement_hint": hint,
             "provider": provider,
@@ -152,6 +158,22 @@ class TeacherExamLoop:
         self.last_exam = record
         self.exams.append(record)
         self._save_state()
+        if self.on_backlog is not None:
+            try:
+                weak_comp = min(
+                    ("memory", "abstraction", "self_reflection", "consistency", "identity"),
+                    key=lambda k: int(scores.get(k, 5)),
+                ).upper()
+                self.on_backlog({
+                    "source": f"{provider}_exam",
+                    "component": "SELF_MODEL" if weak_comp == "SELF_REFLECTION" else weak_comp,
+                    "problem": weakest,
+                    "proposal": hint,
+                    "score_before": avg,
+                    "priority": 1 if int(scores.get(weak_comp.lower(), 10)) <= 7 else 2,
+                })
+            except Exception:
+                pass
         if self.on_feedback is not None:
             try:
                 self.on_feedback(f"[TANÁRI VIZSGA ({provider})] Átlag: {avg}/10 | Gyenge pont: {weakest} | Javaslat: {hint}")

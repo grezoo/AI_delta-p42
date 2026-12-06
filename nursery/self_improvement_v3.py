@@ -201,19 +201,31 @@ class ImprovementBacklog:
         except Exception:
             pass
 
-    def add_item(self, component: str, problem: str, proposal: str, priority: int = 1) -> Dict[str, Any]:
+    def add_item(
+        self,
+        component: str,
+        problem: str,
+        proposal: str,
+        priority: int = 1,
+        source: str = "v3_pipeline",
+        score_before: Optional[float] = None,
+    ) -> Dict[str, Any]:
         for existing in self.items:
             if existing.get("status") == "open" and existing.get("component") == component and existing.get("proposal") == proposal:
                 existing["hits"] = int(existing.get("hits", 1)) + 1
                 existing["problem"] = problem[:220]
+                if score_before is not None:
+                    existing["score_after"] = score_before
                 self._save()
                 return existing
         item = {
             "id": uuid.uuid4().hex[:8],
+            "source": source,
             "priority": int(priority),
             "component": component,
             "problem": problem[:220],
             "proposal": proposal[:220],
+            "score_before": score_before,
             "status": "open",
             "hits": 1,
             "ts": time.time(),

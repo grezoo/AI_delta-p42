@@ -451,6 +451,7 @@ def test_copilot_bridge_http_endpoints_and_docs(tmp_path):
 def test_teacher_exam_loop_grades_and_records_feedback(tmp_path):
     """TeacherExamLoop must execute a 2-turn exam, grade all 5 dimensions, and deliver feedback."""
     from nursery.dp42_brain import SovereignBrain
+    from nursery.self_improvement_v3 import ImprovementBacklog
     from nursery.teacher_exam import TeacherExamLoop
 
     brain = SovereignBrain(
@@ -461,18 +462,23 @@ def test_teacher_exam_loop_grades_and_records_feedback(tmp_path):
         enable_epistemic_foraging=False,
     )
     feedbacks = []
+    backlog = ImprovementBacklog(path=tmp_path / "exam_backlog.json")
     exam = TeacherExamLoop(
         dev_advisor=None,
         respond_fn=lambda txt, sess, mode: brain.respond_to_bridge(txt, session=sess, mode=mode),
         state_path=tmp_path / "exam.json",
         on_feedback=lambda msg: feedbacks.append(msg),
+        on_backlog=lambda item: backlog.add_item(**item),
     )
     rec = exam.run_exam()
     assert rec["key_recalled"] is True
     assert set(rec["scores"].keys()) == {"memory", "abstraction", "self_reflection", "consistency", "identity"}
     assert rec["avg_score"] > 0
+    assert "score_before" in rec and "score_after" in rec
     assert len(feedbacks) == 1
     assert exam.get_summary()["count"] == 1
+    assert backlog.summary()["open_count"] == 1
+    assert backlog.summary()["top_open"][0]["source"].endswith("_exam")
 
 
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):

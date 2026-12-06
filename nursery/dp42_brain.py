@@ -268,14 +268,15 @@ class SovereignBrain:
             teacher_inbox_fn=lambda: list(self._live_teacher_replies),
         )
         self._last_experiment_ts: float = 0.0
+        self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.teacher_exam = TeacherExamLoop(
             dev_advisor=self.dev_advisor_bridge,
             respond_fn=lambda txt, sess, mode: self.respond_to_bridge(txt, session=sess, mode=mode),
             state_path=eff_mem_dir / "teacher_exam_state.json",
             on_feedback=lambda msg: self._live_teacher_replies.append(msg),
+            on_backlog=lambda item: self.v3_pipeline.backlog.add_item(**item),
         )
         self._last_teacher_exam_ts: float = 0.0
-        self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
         self.episodic_store = EpisodicMemoryStore(store_dir=eff_mem_dir)
         self.hybrid_memory = HybridMemorySystem(
@@ -446,7 +447,7 @@ class SovereignBrain:
                 batch_th = min(12, n_cpus)
                 self._llm = llama_cpp.Llama(
                     model_path=str(self._gguf_path),
-                    n_ctx=2048,
+                    n_ctx=3072,
                     n_gpu_layers=gpu_layers,
                     n_threads=cpu_th,
                     n_threads_batch=batch_th,
@@ -544,8 +545,8 @@ class SovereignBrain:
             mem_txt = self.hybrid_memory.recall_context(clean, top_k=4).format_prompt_block()
         except Exception:
             mem_txt = ""
-        sess_hist = [(q, a) for s, q, a in self._bridge_turns if s == session][-4:]
-        hist_block = "\n".join(f"- Korábbi kérdés: {q[:450]}\n  Korábbi válaszod: {a[:750]}" for q, a in reversed(sess_hist))
+        sess_hist = [(q, a) for s, q, a in self._bridge_turns if s == session][-2:]
+        hist_block = "\n".join(f"- Korábbi kérdés: {q[:300]}\n  Korábbi válaszod: {a[:450]}" for q, a in reversed(sess_hist))
         sys_p = (
             f"TE ΔP-42 VAGY (identitás: {id_snap.get('stage', 'ALKOTO')}, memória: {mem_count}, "
             f"kísérleti fázis: {exp_snap.get('stage', 'STANDARD_COGNITIVE')}, pontszám: {exp_snap.get('best_score', 0.0):.0%}, "
