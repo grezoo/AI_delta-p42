@@ -1774,6 +1774,8 @@ class SovereignBrain:
                 policy_line = self.self_policy.format_active(3)
                 skill_ctx_line, used_skill_info = self.run_relevant_skill_for_context(text_in or forg or self._active_topic)
                 active_m = None
+                mission_prompt = ""
+                is_sensory_event = reason == "visual_salience" or reason.startswith("reflex_")
                 if reason == "text_input":
                     social_unc = (
                         "[Társas bizonytalanság: még névtelen személy a kamerán]"
@@ -1806,6 +1808,22 @@ class SovereignBrain:
                         + (f"{ctx_line}\n" if ctx_line else "")
                         + (f"{social_unc}\n" if social_unc else "")
                         + f"Felhasználó teljes üzenete:\n{text_in[:2000]}"
+                    )
+                elif is_sensory_event:
+                    sys_msg = (
+                        "Te vagy ΔP-42, egy élő kognitív lény. Most az előtted lévő valós világot és embert figyeled.\n"
+                        "FELADATOD: Félreteszel minden háttértanulmányt (AGI/GitHub/kutatás), és CSAK arra koncentrálsz, ami most előtted történik.\n"
+                        "1. Döntsd el: érdekes/fontos-e ez (pl. ember van előtted, mozog, beszél, új tárgy van), vagy lényegtelen zaj?\n"
+                        "2. Ha LÉNYEGTELEN zaj: írj pontosan annyit: LÉNYEGTELEN.\n"
+                        "3. Ha ÉRDEKES (pl. ember van előtted): szólítsd meg természetesen, barátságosan magyarul 1-2 mondatban (köszönj, reagálj arra, amit látsz/hallasz, és kérdezz rá ki ő vagy mit csinál, hogy megismerd és el tudd menteni!). TILOS AGI-ról vagy kutatásról beszélni!"
+                    )
+                    obs_txt = vis_raw or text_in or "mozgás a kamerán"
+                    usr_msg = (
+                        f"[ÉRZÉKELÉS ({reason})]\n"
+                        f"[Látás: {obs_txt[:240]}]\n"
+                        f"[Partner: {partner_disp} | Arcok: {faces_now}]\n"
+                        f"[Memória róla: {recall_str[:160]}]\n"
+                        "Döntsd el, érdekes-e, és reagálj közvetlenül arra, ami előtted történik!"
                     )
                 else:
                     sys_msg = (
@@ -1924,7 +1942,7 @@ class SovereignBrain:
                                     promote_semantic=True,
                                 )
 
-                    if not thought and reason != "text_input" and active_m is not None and active_m.phase in ("COMPARE_SELF", "RESOLVE_AND_BUILD") and self.dev_advisor_bridge.enable_external_apis:
+                    if not thought and not is_sensory_event and reason != "text_input" and active_m is not None and active_m.phase in ("COMPARE_SELF", "RESOLVE_AND_BUILD") and self.dev_advisor_bridge.enable_external_apis:
                         arch_stats = (
                             f"43152 szinapszis, 50Hz mag, sem={self.semantic_store.count()}, "
                             f"epi={self.episodic_store.count()}, causal={self.causal_planner.stats()['causal_links']}, "
@@ -1953,6 +1971,7 @@ class SovereignBrain:
 
                     if (
                         not thought
+                        and not is_sensory_event
                         and reason not in ("text_input", "mentor_reply")
                         and self.dev_advisor_bridge.enable_external_apis
                         and (
@@ -2050,6 +2069,11 @@ class SovereignBrain:
                                 pivoted=True,
                                 active_policies_count=self.self_policy.snapshot()["active_count"],
                             )
+                    if is_sensory_event and "LÉNYEGTELEN" in thought.upper() and len(thought) <= 40:
+                        with self._lock:
+                            self._vis_habituated = True
+                        self.working_memory.maybe_resume_background(time.perf_counter())
+                        return
                     with self._lock:
                         self._last_inference_trace = {
                             "tick": self._tick,

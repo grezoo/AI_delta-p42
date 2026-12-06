@@ -985,3 +985,42 @@ def test_fresh_input_preempts_background_queue_without_cooldown(tmp_path):
     item = brain._cortex_queue.get_nowait()
     assert item["reason"] == "visual_salience"
     assert "új személy" in item["text_input"]
+
+
+def test_sensory_social_branch_suppresses_agi_and_handles_irrelevant(tmp_path):
+    """Sensory/reflex events must use social observation prompt (no AGI mission) and silence LÉNYEGTELEN."""
+    from nursery.dp42_brain import SovereignBrain
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    seen_prompts = []
+
+    class _MockLLM:
+        def create_chat_completion(self, messages, **kwargs):
+            seen_prompts.append(messages)
+            return {"choices": [{"message": {"content": "LÉNYEGTELEN"}}]}
+
+    brain._llm = _MockLLM()
+    brain._latest_thought = "korábbi valódi gondolat"
+    brain._vis_habituated = False
+    brain._process_cortex_request({
+        "reason": "visual_salience",
+        "text_input": "egy személy mozog",
+        "pred_error": 0.4,
+        "theta_deg": 0.0,
+        "delta_p": 0.2,
+        "thalamus_delta": 0.1,
+        "g_agc": 1.0,
+        "selected_action": "observe",
+        "maslow_v": brain._last_maslow_v.copy(),
+    })
+    assert len(seen_prompts) >= 1
+    sys_content = seen_prompts[0][0]["content"]
+    assert "TILOS AGI-ról" in sys_content
+    assert brain._vis_habituated is True
+    assert brain._latest_thought == "korábbi valódi gondolat"
