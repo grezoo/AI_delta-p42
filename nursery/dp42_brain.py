@@ -1284,8 +1284,8 @@ class SovereignBrain:
                             if c_ev.get("readiness_message"):
                                 self._publish_packet("CuriosityEngine", "PFC", c_ev["readiness_message"][:180], salience=0.84)
                     self._publish_packet("VisualCortex", "Thalamus", txt[:200], vec_48d=vis_vec)
-                    # Strong novel visual stimulus or face detection draws foreground attention temporarily
-                    if faces_now > 0 or vis_novelty >= 0.22:
+                    # Strong novel visual stimulus or face detection draws foreground attention and wakes Cortex immediately
+                    if not self._vis_habituated and (faces_now > 0 or vis_novelty >= 0.16):
                         self.working_memory.interrupt_with(
                             TaskFrame(
                                 goal_type="OBSERVE_WORLD",
@@ -1296,6 +1296,16 @@ class SovereignBrain:
                                 is_background_mission=False,
                             ),
                             shield_threshold=0.50,
+                        )
+                        self._dispatch_cortex_wake(
+                            "visual_salience",
+                            txt[:160],
+                            vis_novelty,
+                            self.theta_engine.theta_deg,
+                            0.0,
+                            self._last_thalamus_delta,
+                            self._last_g_agc,
+                            "observe",
                         )
             except Exception as exc:
                 print(f"[VisualCortex ERROR] {exc}", flush=True)
@@ -1574,10 +1584,14 @@ class SovereignBrain:
 
     def _dispatch_cortex_wake(self, reason: str, text_input: Optional[str], pred_error: float, theta_deg: float, delta_p: float, thalamus_delta: float, g_agc: float, selected_action: str) -> None:
         now = time.perf_counter()
+        is_fresh_input = reason == "text_input" or reason.startswith("reflex_") or reason == "visual_salience"
         if reason == "text_input":
             self._last_human_chat_time = now
         elif reason == "mentor_reply":
             if (now - self._last_human_chat_time) < 5.0:
+                return
+        elif is_fresh_input:
+            if (now - self._last_cortex_wake_time) < 0.4:
                 return
         else:
             if (now - self._last_human_chat_time) < 12.0:
@@ -1600,6 +1614,21 @@ class SovereignBrain:
                 "maslow_v": self._last_maslow_v.copy(),
                 "frames": [fr for _, fr in self._frame_buffer],
             }
+        if is_fresh_input and reason != "text_input":
+            # Flush stale background tasks so fresh sensory input preempts immediately
+            kept_text = []
+            while not self._cortex_queue.empty():
+                try:
+                    old_req = self._cortex_queue.get_nowait()
+                    if old_req.get("reason") == "text_input":
+                        kept_text.append(old_req)
+                except queue.Empty:
+                    break
+            for kt in kept_text:
+                try:
+                    self._cortex_queue.put_nowait(kt)
+                except queue.Full:
+                    break
         if reason == "text_input":
             self._last_human_chat_time = now
             while not self._cortex_queue.empty():
@@ -2797,11 +2826,15 @@ class SovereignBrain:
         ):
             self._dispatch_cortex_wake("resume_background", f"Visszatérés a félbehagyott munkához ({resumed_task.topic}: {resumed_task.subgoal})", pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             curiosity_triggered = True
-        elif (
-            (thalamus_out.emit_ping and not self._vis_habituated)
-            or (pred_error >= self.surprise_threshold and not self._vis_habituated and self._tick > 2)
-            or self._reflex_wake_pending
-        ) and (t_now - self._start_perf) >= 18.0 and (t_now - self._last_human_chat_time) >= 12.0 and (t_now - self._last_cortex_wake_time) >= 2.5:
+        elif self._reflex_wake_pending or (
+            (
+                (thalamus_out.emit_ping and not self._vis_habituated)
+                or (pred_error >= self.surprise_threshold and not self._vis_habituated and self._tick > 2)
+            )
+            and (t_now - self._start_perf) >= 18.0
+            and (t_now - self._last_human_chat_time) >= 12.0
+            and (t_now - self._last_cortex_wake_time) >= 2.5
+        ):
             wake_kind = f"reflex_{self._last_reflex_trigger}" if self._reflex_wake_pending and self._last_reflex_trigger else "thalamus_ping"
             self._reflex_wake_pending = False
             self._dispatch_cortex_wake(wake_kind, None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)

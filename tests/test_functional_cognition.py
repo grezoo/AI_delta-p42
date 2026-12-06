@@ -948,16 +948,40 @@ def test_reflex_trigger_wall_breaks_habituation_and_boosts_maslow(tmp_path):
 
     # Sudden pixel change breaks habituation and boosts Maslow Social/Curiosity
     v_person = np.ones(48, dtype=np.float32) * 0.25
-    brain.step(SensoryFrame(sensory_vec_48d=v_person))
+    out_vis = brain.step(SensoryFrame(sensory_vec_48d=v_person))
     assert brain._vis_habituated is False
     assert brain._last_reflex_trigger == "vision_pixel_change"
-    assert brain._reflex_wake_pending is True
+    assert out_vis.curiosity_triggered is True
     assert float(brain._last_maslow_v[2]) >= 0.75
 
-    # Audio spike also triggers reflex wall
+    # Audio spike also triggers reflex wall immediately (0s startup cooldown)
     brain._vis_habituated = True
     brain._reflex_wake_pending = False
-    brain.step(SensoryFrame(sensory_vec_48d=v_person, audio_rms=22.0))
+    out_audio = brain.step(SensoryFrame(sensory_vec_48d=v_person, audio_rms=22.0))
     assert brain._vis_habituated is False
     assert brain._last_reflex_trigger == "audio_spike"
-    assert brain._reflex_wake_pending is True
+    assert out_audio.curiosity_triggered is True
+
+
+def test_fresh_input_preempts_background_queue_without_cooldown(tmp_path):
+    """Fresh visual/reflex input must flush stale background queue items and bypass 12s chat cooldown."""
+    import time
+    from nursery.dp42_brain import SovereignBrain
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    brain._llm = object()  # simulate loaded LLM without running worker
+    brain._last_human_chat_time = time.perf_counter()
+    brain._last_cortex_wake_time = time.perf_counter() - 1.0
+    brain._cortex_queue.put_nowait({"reason": "foraging_discovery", "text_input": "old background"})
+
+    brain._dispatch_cortex_wake("visual_salience", "új személy a kamerán", 0.5, 0.0, 0.2, 0.1, 1.0, "observe")
+    assert brain._cortex_queue.qsize() == 1
+    item = brain._cortex_queue.get_nowait()
+    assert item["reason"] == "visual_salience"
+    assert "új személy" in item["text_input"]
