@@ -473,3 +473,31 @@ def test_teacher_exam_loop_grades_and_records_feedback(tmp_path):
     assert rec["avg_score"] > 0
     assert len(feedbacks) == 1
     assert exam.get_summary()["count"] == 1
+
+
+def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
+    """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
+    from nursery.self_improvement_v3 import V3SelfImprovementPipeline
+
+    pipe = V3SelfImprovementPipeline(backlog_path=tmp_path / "improvement_backlog.json")
+    c1 = pipe.run_cycle(
+        prompt="Melyik rész volt gyenge?",
+        answer="Nincs gyengébb része. Minden rendben van.",
+        confidence=0.95,
+        benchmark_score=1.0,
+    )
+    assert c1["evaluation"]["errors"]
+    assert c1["ranked_gaps"][0]["component"] == "SELF_MODEL"
+    assert c1["plan"]["required_files"]
+    assert c1["dev_request"]["target"] == "antigravity"
+    assert pipe.backlog.summary()["open_count"] == 1
+
+    # Even a long non-defensive answer still surfaces concrete uncertainty/missed opportunity
+    c2 = pipe.run_cycle(
+        prompt="Elemezd a működésedet.",
+        answer="A válaszomban a kulcsot visszahoztam, de az absztrakcióban több bizonyíték kellene a következő verzió javításához.",
+        confidence=0.9,
+        benchmark_score=1.0,
+    )
+    ev2 = c2["evaluation"]
+    assert ev2["errors"] or ev2["uncertainties"] or ev2["missed_opportunities"]

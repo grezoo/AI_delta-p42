@@ -179,6 +179,7 @@ class BrainDashboardServer:
                         },
                         "experiment_lab": st.get("experiment_lab", {}),
                         "teacher_exam": st.get("teacher_exam", {}),
+                        "v3_improvement": st.get("v3_improvement", {}),
                         "state_version": st.get("tick", 0),
                     })
                 elif self.path in ("/copilot-docs", "/api/copilot/docs"):

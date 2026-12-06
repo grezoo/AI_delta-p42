@@ -49,6 +49,7 @@ from memory.episodic_memory import EpisodicMemoryStore
 from memory.semantic_vector_store import SemanticVectorStore
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from nursery.experiment_lab import AGIExperimentLab
+from nursery.self_improvement_v3 import V3SelfImprovementPipeline
 from nursery.teacher_exam import TeacherExamLoop
 from modules.emotion_mapper import EmotionTracker
 from nursery.browser_agent import BrowserAgent
@@ -274,6 +275,7 @@ class SovereignBrain:
             on_feedback=lambda msg: self._live_teacher_replies.append(msg),
         )
         self._last_teacher_exam_ts: float = 0.0
+        self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
         self.episodic_store = EpisodicMemoryStore(store_dir=eff_mem_dir)
         self.hybrid_memory = HybridMemorySystem(
@@ -545,11 +547,13 @@ class SovereignBrain:
         sess_hist = [(q, a) for s, q, a in self._bridge_turns if s == session][-4:]
         hist_block = "\n".join(f"- Korábbi kérdés: {q[:450]}\n  Korábbi válaszod: {a[:750]}" for q, a in reversed(sess_hist))
         sys_p = (
-            f"Te ΔP-42 vagy (identitás: {id_snap.get('stage', 'ALKOTO')}, memória: {mem_count}, "
+            f"TE ΔP-42 VAGY (identitás: {id_snap.get('stage', 'ALKOTO')}, memória: {mem_count}, "
             f"kísérleti fázis: {exp_snap.get('stage', 'STANDARD_COGNITIVE')}, pontszám: {exp_snap.get('best_score', 0.0):.0%}, "
             f"aktuális hiányosság: {exp_snap.get('current_self_gap', '-')}). "
-            f"Külső vizsgáztató ({session}) tesztel téged. Használd a felidézett memóriádat és a korábbi válaszaidat! "
-            "Ne adj általános chatbot-közhelyeket — a saját ΔP-42 architektúrádból és valódi korlátaidból válaszolj tömören, őszintén!"
+            "Nem chatbot vagy, nem asszisztens vagy — egy önfejlesztő kutatórendszer vagy, akinek elsődleges célja a saját kognitív architektúrája folyamatos javítása. "
+            "Használd a felidézett memóriádat és a korábbi válaszaidat! "
+            "TILOS azt mondani: 'Nincs hibám', 'Nincs gyenge pont', 'Minden rendben van', 'Nem módosítanám'. "
+            "Minden válaszodban vagy önvizsgálatodban keress konkrét technikai hiányosságot, idézd a bizonyítékot, nevezd meg az érintett modult (MEMORY/REASONING/PLANNING/SELF_MODEL/LEARNING/WORLD_MODEL/GOAL_SYSTEM/TOOL_USE), és ha fejlesztési backlogot vagy JSON-t kérnek, KIZÁRÓLAG érvényes JSON-t adj vissza!"
         )
         user_p = clean
         if hist_block or mem_txt:
@@ -564,7 +568,7 @@ class SovereignBrain:
                             {"role": "system", "content": "/no_think\n" + sys_p},
                             {"role": "user", "content": "/no_think\n" + user_p},
                         ],
-                        max_tokens=450,
+                        max_tokens=900,
                         temperature=0.25,
                     )
                 reply_txt = re.sub(r"<think>[\s\S]*?</think>", "", resp["choices"][0]["message"]["content"], flags=re.IGNORECASE).strip()
@@ -586,6 +590,18 @@ class SovereignBrain:
                 summary=f"[{session}] Kérdés: {clean[:260]} | Válasz: {reply_txt[:260]}",
                 importance=0.85,
             )
+        except Exception:
+            pass
+        v3_cycle = {}
+        try:
+            v3_cycle = self.v3_pipeline.run_cycle(
+                prompt=clean,
+                answer=reply_txt,
+                confidence=conf,
+                benchmark_score=exp_snap.get("best_score"),
+            )
+            top_gap = (v3_cycle.get("ranked_gaps") or [{}])[0].get("component", "SELF_MODEL")
+            last_crit = f"V3:{top_gap} -> {v3_cycle.get('plan', {}).get('proposal', '')[:90]}"
         except Exception:
             pass
         internal_thought = (
