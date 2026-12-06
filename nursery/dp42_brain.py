@@ -253,7 +253,7 @@ class SovereignBrain:
             registry=self.skill_registry,
             sandbox=self.skill_sandbox,
             safety_guard=self.safety_guard,
-            cortex_generate_fn=self._generate_code_with_cortex,
+            cortex_generate_fn=self._generate_code_with_cortex if enable_cortex else None,
             dev_advisor_bridge=self.dev_advisor_bridge,
             policy_hints_fn=lambda: self.self_policy.format_active(limit=4),
         )
@@ -415,7 +415,7 @@ class SovereignBrain:
 
         if LLAMA_CPP_AVAILABLE and self._gguf_path is not None and self._gguf_path.exists():
             try:
-                gpu_layers = -1
+                gpu_layers = int(os.environ.get("DP42_LLM_GPU_LAYERS", "20")) if self._vlm_model is not None else -1
                 self._llm_uses_gpu = bool(getattr(llama_cpp, "llama_supports_gpu_offload", lambda: False)())
                 n_cpus = os.cpu_count() or 8
                 if not self._llm_uses_gpu:
@@ -1000,16 +1000,16 @@ class SovereignBrain:
                 from PIL import Image
 
                 pil_frames = []
-                for fr in frames[-2:]:
+                for fr in frames[-1:]:
                     p = Image.fromarray(fr.astype(np.uint8)).convert("RGB")
-                    p.thumbnail((448, 448))
+                    p.thumbnail((336, 336))
                     pil_frames.append(p)
                 if fovea_box is not None:
                     x0, y0, x1, y1 = fovea_box
                     crop_arr = latest_fr[y0:y1, x0:x1]
                     if crop_arr.size > 0:
                         p_crop = Image.fromarray(crop_arr.astype(np.uint8)).convert("RGB")
-                        p_crop.thumbnail((448, 448))
+                        p_crop.thumbnail((336, 336))
                         pil_frames.append(p_crop)
                 content = [{"type": "image", "image": p} for p in pil_frames]
                 focus_hint = " (Az utolsó kép a mozgó sziluett kinagyított fókusza!)" if fovea_box is not None else ""
@@ -1026,6 +1026,8 @@ class SovereignBrain:
                     inp = self._vlm_processor.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt").to(dev)
                     with torch.no_grad():
                         out_ids = self._vlm_model.generate(**inp, max_new_tokens=48, do_sample=False, repetition_penalty=1.15)
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
                 gen = out_ids[:, inp["input_ids"].shape[1]:]
                 txt = self._vlm_processor.batch_decode(gen, skip_special_tokens=True)[0].strip(" \t\r\n'\"“”")
                 self._last_vlm_latency_ms = (time.perf_counter() - t0) * 1000.0

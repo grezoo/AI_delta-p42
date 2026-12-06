@@ -149,6 +149,10 @@ def run(context: dict) -> dict:
                     return code
             except Exception:
                 pass
+            return ""
+
+        if self.dev_advisor is not None and getattr(self.dev_advisor, "enable_external_apis", False):
+            return ""
 
         return self._deterministic_template(goal, skill_id)
 
@@ -234,6 +238,10 @@ def run(context: dict) -> dict:
                     break
                 else:
                     code = self._generate_candidate(goal, sid, error_feedback=last_err, existing_code=existing_code)
+            if not code:
+                last_err = last_err or "generation_failed_no_boilerplate"
+                last_report = SandboxReport(passed=False, error_signature=last_err)
+                break
             rep = self.sandbox.verify_and_run(code, test_cases=tcs, include_robustness_probe=True)
             last_report = rep
             if rep.passed:

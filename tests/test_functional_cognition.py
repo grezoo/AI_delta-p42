@@ -143,3 +143,26 @@ def test_functional_live_teacher_replies_excludes_stale_cache():
     joined = "\n".join(res)
     assert "[GEMINI] Élő szuperintelligencia tanács" in joined
     assert "norvég" not in joined.lower()
+
+
+def test_skill_synthesizer_blocks_boilerplate_when_llm_fails(tmp_path):
+    """When a live LLM generator fails or returns prose without def run(), never promote boilerplate."""
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+    from nursery.skill_registry import SkillRegistry
+    from nursery.skill_synthesizer import SkillSynthesizer
+
+    guard = SafetyGuard(workspace_root=tmp_path)
+    sbx = SkillSandbox(safety_guard=guard, timeout_s=3.0)
+    reg = SkillRegistry(skills_root=tmp_path / "skills", sandbox=sbx, safety_guard=guard)
+    synth = SkillSynthesizer(
+        registry=reg,
+        sandbox=sbx,
+        safety_guard=guard,
+        cortex_generate_fn=lambda prompt: "Sajnos most nem tudok kódot írni.",
+    )
+    ok, msg, rep = synth.synthesize_and_verify("context_anomaly_checker", skill_id="context_anomaly_checker")
+    assert ok is False
+    assert rep.passed is False
+    assert "generation_failed_no_boilerplate" in (rep.error_signature or "")
+    assert "context_anomaly_checker" not in reg.skills
