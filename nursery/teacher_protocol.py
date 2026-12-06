@@ -26,6 +26,24 @@ TEACHER_PRIORITY_ORDER: List[Dict[str, Any]] = [
 ]
 
 
+FIRST_RULE_GOAL_VALIDATION = (
+    "ELSŐ SZABÁLY (GOAL VALIDATION PROTOCOL): A tanár nem azt vizsgálja, hogy a funkció implementálva van-e, "
+    "hanem hogy az eredeti funkcionális cél teljesült-e! A PASS státusz KIZÁRÓLAG a Functional Test alapján adható meg — "
+    "ha a kód lefut (Implementation PASS), de a viselkedési cél nem teljesült, az eredmény FAIL."
+)
+
+
+def evaluate_goal_pass(implementation_ok: bool, integration_ok: bool, functional_ok: bool) -> Dict[str, Any]:
+    """PASS is granted ONLY if the functional goal test passes."""
+    passed = bool(implementation_ok and integration_ok and functional_ok)
+    return {
+        "implementation_test": "PASS" if implementation_ok else "FAIL",
+        "integration_test": "PASS" if integration_ok else "FAIL",
+        "functional_test": "PASS" if functional_ok else "FAIL",
+        "verdict": "PASS" if passed else "FAIL",
+    }
+
+
 def build_teacher_protocol_prompt(context_block: str) -> str:
     """Wraps any teacher evaluation request in the ΔP-42 Tanári Protokoll V1.0."""
     prio_lines = "\n".join(
@@ -34,6 +52,7 @@ def build_teacher_protocol_prompt(context_block: str) -> str:
     )
     return (
         "ΔP-42 TANÁRI PROTOKOLL V1.0 (ALKOTMÁNY):\n"
+        f"- {FIRST_RULE_GOAL_VALIDATION}\n"
         "- A kogníció fontosabb a helyi teljesítménynél (+2% képfelismerés/pontosság TILOS, ha az 1-6. szinten korlát van!).\n"
         "- Minden kritika legyen bizonyítható (konkrét idézet/mérés), és tilos a 'nincs hiba' válasz.\n"
         "- Mindig az alábbi sorrendben keresd a legnagyobb kognitív szűk keresztmetszetet:\n"

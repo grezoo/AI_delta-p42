@@ -533,6 +533,25 @@ def test_teacher_protocol_v1_priority_order_and_verdict_enforcement(tmp_path):
     assert set(rec["verdict"].keys()) == {"largest_bottleneck", "evidence", "recommended_backlog_item", "expected_cognitive_gain"}
 
 
+def test_goal_validation_protocol_requires_functional_pass(tmp_path):
+    """Implementation + Integration PASS with Functional FAIL must yield FAIL; V4 specs must embed goal_validation."""
+    from nursery.improvement_lifecycle_v4 import V4LifecycleManager
+    from nursery.teacher_protocol import evaluate_goal_pass
+
+    fail_res = evaluate_goal_pass(implementation_ok=True, integration_ok=True, functional_ok=False)
+    assert fail_res["implementation_test"] == "PASS"
+    assert fail_res["functional_test"] == "FAIL"
+    assert fail_res["verdict"] == "FAIL"
+
+    pass_res = evaluate_goal_pass(implementation_ok=True, integration_ok=True, functional_ok=True)
+    assert pass_res["verdict"] == "PASS"
+
+    mgr = V4LifecycleManager(state_path=tmp_path / "gv.json")
+    it = mgr.open_and_assign("MEMORY", "elvesztett kulcs", "index", "mem_20", "AZUR", "AZ", 0.5)
+    gv = it["spec"]["goal_validation"]
+    assert gv["implementation_test"] and gv["integration_test"] and gv["functional_test"] and gv["success_condition"]
+
+
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
     from nursery.self_improvement_v3 import V3SelfImprovementPipeline

@@ -62,12 +62,21 @@ class SpecGenerator:
 
     def generate_spec(self, component: str, problem: str, proposal: str, evidence: Dict[str, Any]) -> Dict[str, Any]:
         comp = str(component or "SELF_MODEL").upper()
+        tid = str(evidence.get("test_id", "benchmark"))
+        sb = float(evidence.get("score", 0.0))
         return {
             "component": comp,
             "target_files": list(self._TARGET_FILES.get(comp, ["nursery/dp42_brain.py"])),
             "algorithm": proposal[:220],
-            "success_metric": f"{evidence.get('test_id', 'benchmark')} > {evidence.get('score', 0.0)}",
+            "success_metric": f"{tid} > {sb}",
             "problem": problem[:220],
+            "goal_validation": {
+                "feature": comp.lower(),
+                "implementation_test": "Modul lefut hiba nélkül",
+                "integration_test": "Bekötve a SovereignBrain / API ciklusba",
+                "functional_test": f"Viselkedési javulás mérése ({tid})",
+                "success_condition": f"score_after > {sb}",
+            },
         }
 
 
