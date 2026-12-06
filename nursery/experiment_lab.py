@@ -266,9 +266,13 @@ class AGIExperimentLab:
                 f"Elbukott benchmark esetek: {failed_cases[:4]}\n"
                 f"Olvasmány: {reading_context[:300]}\n"
                 f"Jelenlegi legjobb kód:\n```python\n{self.best_code[:900]}\n```\n"
-                "FELADAT: Mondd meg röviden, miért bukott el a fenti eseteken, és írj egy javított, stdlib-only "
-                "`def run(context: dict) -> dict` Python megoldást, ami kezeli a `abductive_root_cause`, "
-                "`causal_chain_planning` és `contradiction_filter` taskokat!"
+                "FELADAT: Ne foglalkozz AGI-veszélyekkel vagy elméleti korlátokkal — bátran, mérnöki fókusszal javítsd a kódot! "
+                "Mondd meg röviden, miért bukott el a fenti eseteken, és írj egy javított, stdlib-only "
+                "`def run(context: dict) -> dict` Python megoldást PONTOSAN ezekkel a visszatérő kulcsokkal:\n"
+                "- Mindig legyen `'ok': True` a dictben (NE `'status': 'success'`).\n"
+                "- `abductive_root_cause`: `{'ok': True, 'cause': '<ok neve str>'}`\n"
+                "- `causal_chain_planning`: `{'ok': True, 'plan': ['akcio_nev_1', 'akcio_nev_2']}` (stringek listája!)\n"
+                "- `contradiction_filter`: `{'ok': True, 'anomalies': ['kulcs1', ...]}` (eltérő kulcsok listája!)."
             )
             resp = self.dev_advisor.ask(
                 AdvisorRequest(
