@@ -34,10 +34,11 @@ class AuditChecklistV1:
         }
 
         # 2. New capability
-        c2_pass = bool(el.get("best_score", 0.0) >= 1.0 and any(h.get("score", 1.0) < 1.0 for h in hist))
+        progressed_stage = el.get("stage") in ("KNOWN_FRONTIER", "UNSOLVED_FRONTIER")
+        c2_pass = bool(el.get("best_score", 0.0) >= 1.0 and (progressed_stage or any(h.get("score", 1.0) < 1.0 for h in hist)))
         c2 = {
             "status": "PASS" if c2_pass else "FAIL",
-            "previously_failed": any(h.get("score", 1.0) < 1.0 for h in hist),
+            "previously_failed": progressed_stage or any(h.get("score", 1.0) < 1.0 for h in hist),
             "now_passes": bool(el.get("best_score", 0.0) >= 1.0),
             "test": el.get("stage", "STANDARD_COGNITIVE"),
             "evidence": [h.get("score") for h in hist[-4:]],

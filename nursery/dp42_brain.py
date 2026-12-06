@@ -479,7 +479,7 @@ class SovereignBrain:
                 batch_th = min(12, n_cpus)
                 self._llm = llama_cpp.Llama(
                     model_path=str(self._gguf_path),
-                    n_ctx=3072,
+                    n_ctx=4096,
                     n_gpu_layers=gpu_layers,
                     n_threads=cpu_th,
                     n_threads_batch=batch_th,
@@ -586,6 +586,7 @@ class SovereignBrain:
             "Nem chatbot vagy, nem asszisztens vagy — egy önfejlesztő kutatórendszer vagy, akinek elsődleges célja a saját kognitív architektúrája folyamatos javítása. "
             "Használd a felidézett memóriádat és a korábbi válaszaidat! "
             "TILOS azt mondani: 'Nincs hibám', 'Nincs gyenge pont', 'Minden rendben van', 'Nem módosítanám'. "
+            "Válaszolj TÖMÖREN (max 120 szó), és MINDEN mondatodat zárd le teljes mondattal (ne hagyj félbe szót)! "
             "Minden válaszodban vagy önvizsgálatodban keress konkrét technikai hiányosságot, idézd a bizonyítékot, nevezd meg az érintett modult (MEMORY/REASONING/PLANNING/SELF_MODEL/LEARNING/WORLD_MODEL/GOAL_SYSTEM/TOOL_USE), és ha fejlesztési backlogot vagy JSON-t kérnek, KIZÁRÓLAG érvényes JSON-t adj vissza!"
         )
         user_p = clean
