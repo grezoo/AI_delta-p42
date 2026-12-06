@@ -1027,8 +1027,9 @@ class SovereignBrain:
                 wm_goal = self.working_memory.foreground.goal_type
                 if not force and (
                     wm_goal == "CONVERSE"
-                    or (now - self._last_human_chat_time) < 12.0
-                    or (now - self._last_epistemic_time) < 2.5
+                    or (now - self._last_human_chat_time) < 15.0
+                    or (now - self._last_epistemic_time) < 18.0
+                    or not self._skill_queue.empty()
                 ):
                     continue
                 self._last_epistemic_time = now
