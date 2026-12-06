@@ -371,9 +371,9 @@ class AGIExperimentLab:
         elif self.stage == "KNOWN_FRONTIER":
             fa = self.frontier_approaches[self.frontier_index % len(self.frontier_approaches)]
             self.current_self_gap = fa["gap"]
-            self.current_approach = (epistemic_query or fa["name"])[:80]
+            self.current_approach = fa["name"]
         else:
-            self.current_approach = (epistemic_query or self.current_approach)[:80]
+            self.current_approach = "Open AGI Frontier: Non-Monotonic & Delete-Effect Planning"
         approach = self.current_approach
         next_ver = len(self.history) + 1
         teacher_used = False
@@ -430,6 +430,7 @@ class AGIExperimentLab:
                 self.best_score = 0.0
                 self.plateau_streak = 0
                 self.last_failed_cases = []
+                self.arch_proposals = []
                 self.current_approach = "Open AGI Frontier: Non-Monotonic & Delete-Effect Planning"
                 self.current_self_gap = "Ismert benchmarkok 100%-on teljesítve -> nyitott, tudósok által megoldatlan AGI-problémák kutatása"
         else:
