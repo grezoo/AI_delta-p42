@@ -2262,16 +2262,18 @@ class SovereignBrain:
         self._last_g_agc = thalamus_out.g_agc
         self._last_g_channels = thalamus_out.g_channels.copy()
 
-        # Dissonance Energy Watchdog (Copilot fix #6: break persistent conflict attractors)
+        # Dissonance Energy Leaky Integrator (breaks persistent conflict attractors adaptively)
         dissonance_energy = float(min(1.0, 0.55 * float(np.std(maslow_snap)) + 0.45 * min(1.0, pred_error * 4.0) + 0.25 * float(thalamus_out.delta)))
         self._dissonance_energy = dissonance_energy
-        if dissonance_energy >= 0.78:
+        prev_trace = float(getattr(self, "_dissonance_trace", 0.35))
+        self._dissonance_trace = 0.90 * prev_trace + 0.10 * dissonance_energy
+        if dissonance_energy >= max(0.55, self._dissonance_trace + 0.15):
             self._high_dissonance_ticks += 1
         else:
             self._high_dissonance_ticks = max(0, self._high_dissonance_ticks - 1)
 
-        # Experiential non-reading multimodal learning (only when NOT habituated!)
-        if (not self._vis_habituated and thalamus_out.delta >= 0.20) or frame.audio_rms >= 25.0 or abs(taste_valence) > 0.05:
+        # Experiential non-reading multimodal learning gated by adaptive Thalamus surprise
+        if (not self._vis_habituated and thalamus_out.emit_ping) or frame.audio_rms >= 25.0 or abs(taste_valence) > 0.05:
             if self._tick % 25 == 0:
                 exp_summary = f"Tapasztalat: {self._visual_percept[:70] or 'mozgás'} | delta={thalamus_out.delta:.2f}"
                 self.concept_graph.observe(exp_summary, valence=float(max(-0.5, min(0.8, taste_valence + 0.15))))

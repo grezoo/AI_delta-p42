@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import math
 import os
 from pathlib import Path
 import threading
@@ -76,14 +77,15 @@ class WorkingMemoryStack:
         self.suspended: Deque[TaskFrame] = deque(maxlen=4)
 
     def interrupt_with(self, new_task: TaskFrame, shield_threshold: float = 0.45) -> bool:
-        """Preempt foreground only when incoming salience exceeds active foreground & shielding threshold."""
+        """Preempt foreground when incoming salience exceeds exponentially decaying foreground shield."""
         with self._lock:
             now = time.perf_counter()
-            fg_recent = (now - self.foreground.last_active_at) < max(self.resume_idle_s, 45.0)
+            idle = max(0.0, now - self.foreground.last_active_at)
+            decay = math.exp(-idle / max(2.0, self.resume_idle_s * 3.0))
             eff_shield = (
-                max(float(shield_threshold), float(self.foreground.salience))
-                if (not self.foreground.is_background_mission and fg_recent)
-                else float(shield_threshold)
+                max(float(shield_threshold) * decay, float(self.foreground.salience) * decay)
+                if not self.foreground.is_background_mission
+                else float(shield_threshold) * 0.8
             )
             if new_task.salience < eff_shield and not self.foreground.is_background_mission:
                 return False
@@ -109,14 +111,17 @@ class WorkingMemoryStack:
                 self.foreground.subgoal = subgoal
 
     def maybe_resume_background(self, now: Optional[float] = None) -> Optional[TaskFrame]:
-        """Zeigarnik resumption: return to suspended background AGI work once distraction settles."""
+        """Zeigarnik resumption: return to suspended background work when foreground salience decays below it."""
         t_now = time.perf_counter() if now is None else float(now)
         with self._lock:
             if not self.suspended:
                 return None
-            if (t_now - self.foreground.last_active_at) < self.resume_idle_s:
-                return None
             if self.foreground.is_background_mission:
+                return None
+            idle = max(0.0, t_now - self.foreground.last_active_at)
+            fg_eff = float(self.foreground.salience) * math.exp(-idle / max(1.0, self.resume_idle_s))
+            bg_top = float(self.suspended[-1].salience)
+            if idle < self.resume_idle_s and fg_eff >= bg_top:
                 return None
             resumed = self.suspended.pop()
             resumed.last_active_at = t_now

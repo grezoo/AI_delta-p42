@@ -98,7 +98,10 @@ class DecisionWeightEngine:
             st.uses += 1
             if won:
                 st.wins += 1
-            st.ema_reward = round((1.0 - self.lr) * st.ema_reward + self.lr * r, 4)
+            # Pearce-Hall associability: adaptive learning rate scales with surprise |r - ema_reward|
+            surprise = abs(r - st.ema_reward)
+            eff_lr = max(0.06, min(0.55, self.lr * (0.6 + 1.2 * surprise)))
+            st.ema_reward = round((1.0 - eff_lr) * st.ema_reward + eff_lr * r, 4)
             # Map ema_reward [-1, 1] + small win-rate prior into bounded weight [0.08, 0.98]
             win_rate = st.wins / max(1, st.uses)
             target_w = 0.5 + 0.35 * st.ema_reward + 0.12 * (win_rate - 0.5)
@@ -115,9 +118,11 @@ class DecisionWeightEngine:
             keys = [k for k in (candidates or list(arms.keys())) if k]
             if not keys:
                 return ""
-            if random.random() < explore_eps:
-                return random.choice(keys)
             total_uses = sum(arms[k].uses for k in keys if k in arms) + 1
+            # Uncertainty-driven exploration scales naturally as experience accumulates
+            adaptive_eps = max(0.04, min(float(explore_eps) * 1.5, float(explore_eps) / (1.0 + 0.04 * total_uses)))
+            if random.random() < adaptive_eps:
+                return random.choice(keys)
             best_k = keys[0]
             best_score = -1e9
             for k in keys:
