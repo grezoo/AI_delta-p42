@@ -670,6 +670,25 @@ def test_audit_checklist_v1_strict_measurement_gate():
     assert full_res["passed"] == 10 and full_res["overall"] == "PASS"
 
 
+def test_search_to_experiment_gate_suspends_untested_foraging(tmp_path):
+    """Foraging must suspend when _untested_forage_count >= 1 until an experiment resets it."""
+    from nursery.dp42_brain import SovereignBrain
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    assert brain._untested_forage_count == 0
+    brain._untested_forage_count = 1
+    # Running an experiment resets the gate back to 0 so foraging can resume 1:1
+    brain._last_experiment_ts = 0.0
+    brain._maybe_run_experiment_iteration()
+    assert brain._untested_forage_count == 0
+
+
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""
     from nursery.self_improvement_v3 import V3SelfImprovementPipeline

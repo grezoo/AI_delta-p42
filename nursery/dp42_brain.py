@@ -270,6 +270,7 @@ class SovereignBrain:
             teacher_inbox_fn=lambda: list(self._live_teacher_replies),
         )
         self._last_experiment_ts: float = 0.0
+        self._untested_forage_count: int = 0
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.v4_lifecycle = V4LifecycleManager(state_path=eff_mem_dir / "v4_lifecycle.json")
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
@@ -1077,6 +1078,7 @@ class SovereignBrain:
             eq = self._latest_epistemic_query
             es = self._latest_epistemic_summary
         exp_rec = self.experiment_lab.run_iteration(epistemic_query=eq, epistemic_summary=es)
+        self._untested_forage_count = 0
         self._publish_packet(
             "ExperimentLab",
             "PFC",
@@ -1298,9 +1300,11 @@ class SovereignBrain:
                     or (now - self._last_human_chat_time) < 15.0
                     or (now - self._last_epistemic_time) < 18.0
                     or not self._skill_queue.empty()
+                    or self._untested_forage_count >= 1
                 ):
                     continue
                 self._last_epistemic_time = now
+                self._untested_forage_count += 1
                 mq = self.mission_engine.next_search_query()
                 if mq:
                     self._run_epistemic_search(mq, force=True)
