@@ -939,33 +939,45 @@ class SovereignBrain:
             if float(np.mean(latest_fr)) < 5.0:
                 self._publish_packet("VisualCortex", "Thalamus", "Sötét / fekete kamerakép (nincs látható fény vagy le van takarva a kamera).")
                 continue
-            # Adaptive Retinal Peripheral Detector (EMA background + noise sigma) + Fovea Saccade Crop
+            # Adaptive Retinal Peripheral Detector (Z-normalized EMA + Connected-Component Fovea Crop)
             gray_small = np.mean(latest_fr[::8, ::8, :3], axis=2) if latest_fr.ndim == 3 else latest_fr[::8, ::8]
             gray_f = gray_small.astype(np.float32)
+            gray_n = (gray_f - float(np.mean(gray_f))) / max(4.0, float(np.std(gray_f)))
             fovea_box = None
             salient_change = False
-            if self._habituated_frame_small is not None and self._habituated_frame_small.shape == gray_f.shape:
-                px_diff = np.abs(gray_f - self._habituated_frame_small)
+            if self._habituated_frame_small is not None and self._habituated_frame_small.shape == gray_n.shape:
+                px_diff = np.abs(gray_n - self._habituated_frame_small)
                 med_noise = float(np.median(px_diff))
-                prev_sigma = float(getattr(self, "_vis_noise_sigma", 4.0))
-                noise_sigma = 0.85 * prev_sigma + 0.15 * max(2.0, med_noise * 1.4826)
+                prev_sigma = float(getattr(self, "_vis_noise_sigma", 0.25))
+                noise_sigma = 0.85 * prev_sigma + 0.15 * max(0.12, med_noise * 1.4826)
                 self._vis_noise_sigma = noise_sigma
-                salient_mask = px_diff > max(12.0, 3.5 * noise_sigma)
-                ys, xs = np.where(salient_mask)
-                if len(ys) >= 4:
+                salient_mask = (px_diff > max(0.55, 3.2 * noise_sigma)).astype(np.uint8)
+                n_comp, _, stats, _ = cv2.connectedComponentsWithStats(salient_mask)
+                best_patch = None
+                best_energy = 0.0
+                for cid in range(1, n_comp):
+                    cx, cy, cw, ch, carea = stats[cid]
+                    if carea < 3:
+                        continue
+                    en = float(np.mean(px_diff[cy : cy + ch, cx : cx + cw])) * float(carea)
+                    if en > best_energy:
+                        best_energy = en
+                        best_patch = (int(cx), int(cy), int(cw), int(ch))
+                if best_patch is not None:
                     salient_change = True
-                    h_s, w_s = gray_f.shape
+                    cx, cy, cw, ch = best_patch
+                    h_s, w_s = gray_n.shape
                     H, W = latest_fr.shape[:2]
-                    y0 = max(0, int((int(ys.min()) / max(1, h_s)) * H) - 24)
-                    y1 = min(H, int(((int(ys.max()) + 1) / max(1, h_s)) * H) + 24)
-                    x0 = max(0, int((int(xs.min()) / max(1, w_s)) * W) - 24)
-                    x1 = min(W, int(((int(xs.max()) + 1) / max(1, w_s)) * W) + 24)
-                    if (y1 - y0) >= 24 and (x1 - x0) >= 24 and ((y1 - y0) * (x1 - x0)) < 0.75 * H * W:
+                    x0 = max(0, int((cx / max(1, w_s)) * W) - 24)
+                    y0 = max(0, int((cy / max(1, h_s)) * H) - 24)
+                    x1 = min(W, int(((cx + cw) / max(1, w_s)) * W) + 24)
+                    y1 = min(H, int(((cy + ch) / max(1, h_s)) * H) + 24)
+                    if (y1 - y0) >= 24 and (x1 - x0) >= 24 and ((y1 - y0) * (x1 - x0)) < 0.70 * H * W:
                         fovea_box = (x0, y0, x1, y1)
-                self._habituated_frame_small = 0.75 * self._habituated_frame_small + 0.25 * gray_f
+                self._habituated_frame_small = 0.75 * self._habituated_frame_small + 0.25 * gray_n
             else:
                 salient_change = True
-                self._habituated_frame_small = gray_f
+                self._habituated_frame_small = gray_n
             # Only invoke VLM if adaptive retinal salience triggers OR 18s slow periodic refresh
             if (not salient_change) and (now - self._last_vlm_eval_ts) < 18.0 and self._visual_percept:
                 with self._lock:
