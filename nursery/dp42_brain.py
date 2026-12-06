@@ -1486,6 +1486,20 @@ class SovereignBrain:
                             f"[Szociális környezet / Iskolai elvárás: Tanóra #{sched_snap['lesson']} | Fázis: {sched_snap['phase']} "
                             f"({int(sched_snap['remaining_s']//60)}p hátra) | {grade_info['name']} | Energia: {self.homeostasis.energy:.1f}%]\n"
                         )
+                        if sched_snap["phase"] == "TEST" and getattr(self, "_last_tested_lesson", 0) != sched_snap["lesson"]:
+                            self._last_tested_lesson = sched_snap["lesson"]
+                            sk_line = self.run_relevant_skill_for_context(self._active_topic or "AST")
+                            ok_test = bool(sk_line and "[ok" in sk_line.lower() or (sk_line and "error" not in sk_line.lower()))
+                            score_v = 8.0 if ok_test else 4.0
+                            self.curriculum.record_exam(
+                                grade=int(curr_sum.get("current_grade", 1)),
+                                prompt=f"Tanóra #{sched_snap['lesson']} ön-teszt ({self._active_topic})",
+                                answer=sk_line[:300] if sk_line else "Nincs aktív futtatható skill a témában.",
+                                score=score_v,
+                                notes="Automatikus TEST fázis ellenőrzés",
+                            )
+                            if ok_test:
+                                self.homeostasis.reward(6.0, f"lesson_{sched_snap['lesson']}_test_pass")
                     else:
                         curr_ctx = f"[Energia: {self.homeostasis.energy:.1f}%]\n"
                     ctx_head = (
@@ -1511,6 +1525,7 @@ class SovereignBrain:
                         is_complex
                         and len(text_in) >= 320
                         and self.dev_advisor_bridge.enable_external_apis
+                        and not (reason != "text_input" and self.homeostasis.is_hungry())
                     )
                     if use_external_puzzle:
                         adv = self.dev_advisor_bridge.ask(
