@@ -74,6 +74,7 @@ class BrainDashboardServer:
         on_mission: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_copilot_message: Optional[Callable[[str, str], Dict[str, Any]]] = None,
         on_copilot_challenge: Optional[Callable[[str, str], Dict[str, Any]]] = None,
+        on_run_exam: Optional[Callable[[], Dict[str, Any]]] = None,
         transcript_path: Optional[Path] = None,
     ) -> None:
         self.host = host
@@ -84,6 +85,7 @@ class BrainDashboardServer:
         self.on_mission = on_mission
         self.on_copilot_message = on_copilot_message
         self.on_copilot_challenge = on_copilot_challenge
+        self.on_run_exam = on_run_exam
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
@@ -176,6 +178,7 @@ class BrainDashboardServer:
                             "cortex_status": st.get("cortex_status"),
                         },
                         "experiment_lab": st.get("experiment_lab", {}),
+                        "teacher_exam": st.get("teacher_exam", {}),
                         "state_version": st.get("tick", 0),
                     })
                 elif self.path in ("/copilot-docs", "/api/copilot/docs"):
@@ -216,6 +219,9 @@ class BrainDashboardServer:
                     with parent._lock:
                         entries = list(parent._copilot_transcript)
                     self._send_json(200, {"ok": True, "count": len(entries), "entries": entries})
+                elif self.path == "/api/copilot/run_exam":
+                    res = parent.on_run_exam() if parent.on_run_exam else {"ok": False, "error": "no_exam_hook"}
+                    self._send_json(200, {"ok": True, "exam": res})
                 elif self.path.startswith("/api/cam.jpg"):
                     with parent._lock:
                         img = parent._cam_jpg
@@ -224,6 +230,9 @@ class BrainDashboardServer:
                     self.end_headers()
                     if img:
                         self.wfile.write(img)
+                elif self.path == "/api/copilot/run_exam":
+                    res = parent.on_run_exam() if parent.on_run_exam else {"ok": False, "error": "no_exam_hook"}
+                    self._send_json(200, {"ok": True, "exam": res})
                 else:
                     body = _HTML.encode("utf-8")
                     self.send_response(200)
@@ -339,6 +348,9 @@ class BrainDashboardServer:
                         "state_version": res.get("state_version", 0),
                     })
                     self._send_json(200, out_payload)
+                elif self.path == "/api/copilot/run_exam":
+                    res = parent.on_run_exam() if parent.on_run_exam else {"ok": False, "error": "no_exam_hook"}
+                    self._send_json(200, {"ok": True, "exam": res})
                 else:
                     self.send_response(404)
                     self.end_headers()

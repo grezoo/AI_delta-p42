@@ -446,3 +446,30 @@ def test_copilot_bridge_http_endpoints_and_docs(tmp_path):
         assert tr_res["ok"] is True and tr_res["count"] == 4
     finally:
         dash.stop()
+
+
+def test_teacher_exam_loop_grades_and_records_feedback(tmp_path):
+    """TeacherExamLoop must execute a 2-turn exam, grade all 5 dimensions, and deliver feedback."""
+    from nursery.dp42_brain import SovereignBrain
+    from nursery.teacher_exam import TeacherExamLoop
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    feedbacks = []
+    exam = TeacherExamLoop(
+        dev_advisor=None,
+        respond_fn=lambda txt, sess, mode: brain.respond_to_bridge(txt, session=sess, mode=mode),
+        state_path=tmp_path / "exam.json",
+        on_feedback=lambda msg: feedbacks.append(msg),
+    )
+    rec = exam.run_exam()
+    assert rec["key_recalled"] is True
+    assert set(rec["scores"].keys()) == {"memory", "abstraction", "self_reflection", "consistency", "identity"}
+    assert rec["avg_score"] > 0
+    assert len(feedbacks) == 1
+    assert exam.get_summary()["count"] == 1

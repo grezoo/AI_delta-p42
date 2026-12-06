@@ -49,6 +49,7 @@ from memory.episodic_memory import EpisodicMemoryStore
 from memory.semantic_vector_store import SemanticVectorStore
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
 from nursery.experiment_lab import AGIExperimentLab
+from nursery.teacher_exam import TeacherExamLoop
 from modules.emotion_mapper import EmotionTracker
 from nursery.browser_agent import BrowserAgent
 from nursery.causal_planner import CausalPlanner
@@ -266,6 +267,13 @@ class SovereignBrain:
             teacher_inbox_fn=lambda: list(self._live_teacher_replies),
         )
         self._last_experiment_ts: float = 0.0
+        self.teacher_exam = TeacherExamLoop(
+            dev_advisor=self.dev_advisor_bridge,
+            respond_fn=lambda txt, sess, mode: self.respond_to_bridge(txt, session=sess, mode=mode),
+            state_path=eff_mem_dir / "teacher_exam_state.json",
+            on_feedback=lambda msg: self._live_teacher_replies.append(msg),
+        )
+        self._last_teacher_exam_ts: float = 0.0
         self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
         self.episodic_store = EpisodicMemoryStore(store_dir=eff_mem_dir)
         self.hybrid_memory = HybridMemorySystem(
@@ -535,7 +543,7 @@ class SovereignBrain:
         except Exception:
             mem_txt = ""
         sess_hist = [(q, a) for s, q, a in self._bridge_turns if s == session][-4:]
-        hist_block = "\n".join(f"- Korábbi kérdés: {q[:240]}\n  Korábbi válaszod: {a[:280]}" for q, a in reversed(sess_hist))
+        hist_block = "\n".join(f"- Korábbi kérdés: {q[:450]}\n  Korábbi válaszod: {a[:750]}" for q, a in reversed(sess_hist))
         sys_p = (
             f"Te ΔP-42 vagy (identitás: {id_snap.get('stage', 'ALKOTO')}, memória: {mem_count}, "
             f"kísérleti fázis: {exp_snap.get('stage', 'STANDARD_COGNITIVE')}, pontszám: {exp_snap.get('best_score', 0.0):.0%}, "
@@ -1018,6 +1026,13 @@ class SovereignBrain:
             f"[{self.experiment_lab.stage}] AGI kísérlet v{exp_rec.version} ({exp_rec.approach}): {exp_rec.score:.0%} ({exp_rec.passed_cases}/{exp_rec.total_cases}) | promoted={exp_rec.promoted}",
             salience=0.82 if exp_rec.promoted else 0.55,
         )
+        if self._llm is not None and (now_exp - self._last_teacher_exam_ts) >= 180.0:
+            self._last_teacher_exam_ts = now_exp
+            try:
+                ex = self.teacher_exam.run_exam()
+                self._publish_packet("TeacherExam", "PFC", f"Tanári vakteszt átlag: {ex.get('avg_score', 0)}/10 | gyenge: {ex.get('weakest', '-')}", salience=0.82)
+            except Exception as exc:
+                logger.warning(f"TeacherExam error: {exc}")
 
     def _skill_loop(self) -> None:
         while self._cortex_running:
