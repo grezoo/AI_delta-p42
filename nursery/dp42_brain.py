@@ -284,6 +284,9 @@ class SovereignBrain:
         self._research_calls_count: int = 0
         self._blocked_research_count: int = 0
         self._last_repair_ts: float = 0.0
+        self._prev_reflex_vis_vec: Optional[np.ndarray] = None
+        self._reflex_wake_pending: bool = False
+        self._last_reflex_trigger: str = ""
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.v4_lifecycle = V4LifecycleManager(state_path=eff_mem_dir / "v4_lifecycle.json")
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
@@ -1232,37 +1235,38 @@ class SovereignBrain:
                 from PIL import Image
 
                 pil_frames = []
-                for fr in frames[-1:]:
-                    p = Image.fromarray(fr.astype(np.uint8)).convert("RGB")
-                    p.thumbnail((336, 336))
-                    pil_frames.append(p)
                 if fovea_box is not None:
                     x0, y0, x1, y1 = fovea_box
                     crop_arr = latest_fr[y0:y1, x0:x1]
                     if crop_arr.size > 0:
                         p_crop = Image.fromarray(crop_arr.astype(np.uint8)).convert("RGB")
-                        p_crop.thumbnail((336, 336))
+                        p_crop.thumbnail((256, 256))
                         pil_frames.append(p_crop)
+                if not pil_frames:
+                    for fr in frames[-1:]:
+                        p = Image.fromarray(fr.astype(np.uint8)).convert("RGB")
+                        p.thumbnail((256, 256))
+                        pil_frames.append(p)
                 content = [{"type": "image", "image": p} for p in pil_frames]
-                focus_hint = " (Az utolsó kép a mozgó sziluett kinagyított fókusza!)" if fovea_box is not None else ""
-                content.append({"type": "text", "text": f"Kezdd így: A kamerán látom és pontosan nevezd meg a személyt, a szoba/utca hátterét és a mozgó tárgyakat{focus_hint}! Ne használj idézőjelet."})
+                focus_hint = " (Mozgo reszlet foka)" if fovea_box is not None else ""
+                content.append({"type": "text", "text": f"Kezdd igy: A kameran latom es roviden nevezd meg a szemelyt vagy targyat{focus_hint}! Ne hasznalj idezojelet."})
                 msgs = [
-                    {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 mondatban (személy, tárgyak, fények), költői képek nélkül."},
+                    {"role": "system", "content": "Te a ΔP-42 látókérge vagy. Csak konkrét, tárgyilagos magyar megfigyelést írj 1 rövid mondatban (személy, tárgyak, fények)."},
                     {"role": "user", "content": content},
                 ]
-                while self._cortex_running and (time.perf_counter() - getattr(self, "_last_human_chat_time", 0.0)) < 8.0:
-                    time.sleep(0.25)
-                t0 = time.perf_counter()
+                while self._cortex_running and (time.perf_counter() - getattr(self, "_last_human_chat_time", 0.0)) < 5.0:
+                    time.sleep(0.20)
                 with self.gpu_arbiter.slot("VLM"):
+                    t0 = time.perf_counter()
                     dev = next(self._vlm_model.parameters()).device
                     inp = self._vlm_processor.apply_chat_template(msgs, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt").to(dev)
                     with torch.no_grad():
-                        out_ids = self._vlm_model.generate(**inp, max_new_tokens=48, do_sample=False, repetition_penalty=1.15)
+                        out_ids = self._vlm_model.generate(**inp, max_new_tokens=32, do_sample=False, repetition_penalty=1.15)
+                    self._last_vlm_latency_ms = (time.perf_counter() - t0) * 1000.0
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
                 gen = out_ids[:, inp["input_ids"].shape[1]:]
                 txt = self._vlm_processor.batch_decode(gen, skip_special_tokens=True)[0].strip(" \t\r\n'\"“”")
-                self._last_vlm_latency_ms = (time.perf_counter() - t0) * 1000.0
                 if txt:
                     vis_vec = embed_48d(txt)
                     h_norm = float(np.linalg.norm(self._habituated_vis_vec))
@@ -2542,7 +2546,33 @@ class SovereignBrain:
         if body_vec.shape[0] < 48:
             body_vec = np.pad(body_vec, (0, 48 - body_vec.shape[0]))
 
+        # 4-channel Reflex Trigger Wall (image pixel delta / audio / text / boredom) -> Maslow + break habituation
+        vis_delta = (
+            float(np.linalg.norm(body_vec - self._prev_reflex_vis_vec))
+            if self._prev_reflex_vis_vec is not None
+            else 0.0
+        )
+        self._prev_reflex_vis_vec = body_vec.copy()
+        reflex_channel = ""
+        if vis_delta >= 0.25:
+            reflex_channel = "vision_pixel_change"
+        elif float(frame.audio_rms) >= 18.0:
+            reflex_channel = "audio_spike"
+        elif bool(frame.text_input):
+            reflex_channel = "text_input"
+        elif self._high_dissonance_ticks >= 25:
+            reflex_channel = "boredom_drive"
+
         with self._lock:
+            if reflex_channel:
+                self._vis_habituated = False
+                self._reflex_wake_pending = True
+                self._last_reflex_trigger = reflex_channel
+                # Boost Maslow Social / Curiosity drive so salient changes draw brief attention
+                self._last_maslow_v[2] = float(min(1.0, max(float(self._last_maslow_v[2]), 0.78)))
+                self._last_maslow_v[3] = float(min(1.0, max(float(self._last_maslow_v[3]), 0.74)))
+                if reflex_channel == "vision_pixel_change":
+                    self._vis_event.set()
             self._faces_count = int(frame.faces_count)
             self._recognized_person = str(frame.recognized_person or "nincs")
             if self._faces_count > 0 and self._visual_percept and (t_now - self._last_face_saved_at) >= 12.0:
@@ -2770,8 +2800,11 @@ class SovereignBrain:
         elif (
             (thalamus_out.emit_ping and not self._vis_habituated)
             or (pred_error >= self.surprise_threshold and not self._vis_habituated and self._tick > 2)
+            or self._reflex_wake_pending
         ) and (t_now - self._start_perf) >= 18.0 and (t_now - self._last_human_chat_time) >= 12.0 and (t_now - self._last_cortex_wake_time) >= 2.5:
-            self._dispatch_cortex_wake("thalamus_ping", None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
+            wake_kind = f"reflex_{self._last_reflex_trigger}" if self._reflex_wake_pending and self._last_reflex_trigger else "thalamus_ping"
+            self._reflex_wake_pending = False
+            self._dispatch_cortex_wake(wake_kind, None, pred_error, theta_deg, delta_p, thalamus_out.delta, thalamus_out.g_agc, sel_name)
             self._vis_event.set()
             curiosity_triggered = True
         elif self._foraging_fresh and self._cortex_queue.empty() and (t_now - self._last_human_chat_time) >= 12.0 and self.working_memory.foreground.goal_type != "CONVERSE":

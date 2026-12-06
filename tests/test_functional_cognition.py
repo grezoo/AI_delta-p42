@@ -927,3 +927,37 @@ def test_autonomous_repair_cycle_turns_fail_to_pass_and_blocks_force_true(tmp_pa
     assert after_res["checks"]["3_learning"]["status"] == "PASS"
     assert after_res["checks"]["5_curiosity_engine"]["status"] == "PASS"
     assert after_res["passed"] > before_res["passed"]
+
+
+def test_reflex_trigger_wall_breaks_habituation_and_boosts_maslow(tmp_path):
+    """4-channel reflex wall: pixel delta or audio spike breaks _vis_habituated and boosts Maslow drive."""
+    import numpy as np
+    from nursery.dp42_brain import SensoryFrame, SovereignBrain
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    v_bg = np.zeros(48, dtype=np.float32)
+    brain.step(SensoryFrame(sensory_vec_48d=v_bg))
+    brain._vis_habituated = True
+    brain._reflex_wake_pending = False
+
+    # Sudden pixel change breaks habituation and boosts Maslow Social/Curiosity
+    v_person = np.ones(48, dtype=np.float32) * 0.25
+    brain.step(SensoryFrame(sensory_vec_48d=v_person))
+    assert brain._vis_habituated is False
+    assert brain._last_reflex_trigger == "vision_pixel_change"
+    assert brain._reflex_wake_pending is True
+    assert float(brain._last_maslow_v[2]) >= 0.75
+
+    # Audio spike also triggers reflex wall
+    brain._vis_habituated = True
+    brain._reflex_wake_pending = False
+    brain.step(SensoryFrame(sensory_vec_48d=v_person, audio_rms=22.0))
+    assert brain._vis_habituated is False
+    assert brain._last_reflex_trigger == "audio_spike"
+    assert brain._reflex_wake_pending is True
