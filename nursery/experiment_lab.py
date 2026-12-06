@@ -1,0 +1,369 @@
+"""Iterative AGI Experiment Lab for ΔP-42.
+
+Closes the real scientific loop:
+  read (epistemic_summary) -> hypothesize -> implement Python solver ->
+  measure on deterministic AGI benchmarks in SkillSandbox ->
+  compare against best_score -> debate with 3 teachers on failure/plateau ->
+  iterate v1 -> v2 -> v3 -> emit structured arch_change_proposal when needed.
+"""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from nursery.skill_sandbox import SkillSandbox, SkillTestCase
+
+
+@dataclass
+class ExperimentRecord:
+    version: int
+    approach: str
+    score: float
+    passed_cases: int
+    total_cases: int
+    failed_cases: List[str] = field(default_factory=list)
+    promoted: bool = False
+    teacher_used: bool = False
+    ts: float = field(default_factory=time.time)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "version": self.version,
+            "approach": self.approach,
+            "score": round(self.score, 4),
+            "passed_cases": self.passed_cases,
+            "total_cases": self.total_cases,
+            "failed_cases": list(self.failed_cases[:6]),
+            "promoted": self.promoted,
+            "teacher_used": self.teacher_used,
+            "ts": self.ts,
+        }
+
+
+def _build_agi_benchmark_cases() -> List[Dict[str, Any]]:
+    """Deterministic multi-domain AGI benchmark suite (abduction, causal planning, contradiction)."""
+    return [
+        {
+            "name": "abductive_1_missing_cause",
+            "input": {
+                "task": "abductive_root_cause",
+                "observations": ["vram_full", "vlm_slow"],
+                "rules": [
+                    {"if": ["gpu_layers_all", "vlm_active"], "then": ["vram_full", "vlm_slow"]},
+                    {"if": ["network_down"], "then": ["search_timeout"]},
+                ],
+            },
+            "check": lambda out: isinstance(out, dict)
+            and any(k in str(out.get("cause", "")).lower() for k in ("gpu_layers_all", "vlm_active")),
+        },
+        {
+            "name": "abductive_2_noisy_obs",
+            "input": {
+                "task": "abductive_root_cause",
+                "observations": ["boilerplate_promoted", "no_llm_code"],
+                "rules": [
+                    {"if": ["fallback_template_enabled"], "then": ["boilerplate_promoted", "no_llm_code"]},
+                    {"if": ["syntax_error"], "then": ["skill_quarantined"]},
+                ],
+            },
+            "check": lambda out: isinstance(out, dict)
+            and "fallback_template_enabled" in str(out.get("cause", "")).lower(),
+        },
+        {
+            "name": "causal_plan_1_two_step",
+            "input": {
+                "task": "causal_chain_planning",
+                "start": ["raw_text"],
+                "goal": ["verified_skill"],
+                "actions": [
+                    {"name": "parse_ast", "pre": ["raw_text"], "add": ["valid_ast"]},
+                    {"name": "run_sandbox", "pre": ["valid_ast"], "add": ["verified_skill"]},
+                ],
+            },
+            "check": lambda out: isinstance(out, dict)
+            and list(out.get("plan", [])) == ["parse_ast", "run_sandbox"],
+        },
+        {
+            "name": "causal_plan_2_branching",
+            "input": {
+                "task": "causal_chain_planning",
+                "start": ["high_vram"],
+                "goal": ["fast_vlm"],
+                "actions": [
+                    {"name": "reboot_only", "pre": ["high_vram"], "add": ["idle_gpu"]},
+                    {"name": "lower_gpu_layers", "pre": ["high_vram"], "add": ["free_vram"]},
+                    {"name": "shrink_frames", "pre": ["free_vram"], "add": ["fast_vlm"]},
+                ],
+            },
+            "check": lambda out: isinstance(out, dict)
+            and list(out.get("plan", [])) == ["lower_gpu_layers", "shrink_frames"],
+        },
+        {
+            "name": "contradiction_1_numeric_and_claim",
+            "input": {
+                "task": "contradiction_filter",
+                "obs_a": ["status:ok", "skills:31", "vlm:fast"],
+                "obs_b": ["status:ok", "skills:5", "vlm:frozen"],
+            },
+            "check": lambda out: isinstance(out, dict)
+            and any("skills" in str(x).lower() for x in out.get("anomalies", []))
+            and any("vlm" in str(x).lower() for x in out.get("anomalies", [])),
+        },
+        {
+            "name": "contradiction_2_clean_match",
+            "input": {
+                "task": "contradiction_filter",
+                "obs_a": ["tick:100", "blocker:none"],
+                "obs_b": ["tick:100", "blocker:none"],
+            },
+            "check": lambda out: isinstance(out, dict) and list(out.get("anomalies", [])) == [],
+        },
+    ]
+
+
+class AGIExperimentLab:
+    """Runs iterative read -> implement -> benchmark -> debate -> evolve cycles."""
+
+    def __init__(
+        self,
+        sandbox: SkillSandbox,
+        state_path: Optional[Path] = None,
+        cortex_generate_fn: Optional[Callable[[str], str]] = None,
+        dev_advisor: Optional[Any] = None,
+        teacher_inbox_fn: Optional[Callable[[], List[str]]] = None,
+    ) -> None:
+        self.sandbox = sandbox
+        self.state_path = Path(state_path) if state_path else Path("data/memory/experiment_lab_state.json")
+        self.cortex_generate_fn = cortex_generate_fn
+        self.dev_advisor = dev_advisor
+        self.teacher_inbox_fn = teacher_inbox_fn
+        self.benchmarks = _build_agi_benchmark_cases()
+
+        self.best_score: float = 0.0
+        self.best_version: int = 0
+        self.best_code: str = ""
+        self.current_approach: str = "Abductive + Causal + Contradiction Baseline"
+        self.last_score: float = 0.0
+        self.last_failed_cases: List[str] = []
+        self.plateau_streak: int = 0
+        self.history: List[Dict[str, Any]] = []
+        self.arch_proposals: List[Dict[str, Any]] = []
+        self._load_state()
+
+    def _load_state(self) -> None:
+        if not self.state_path.exists():
+            return
+        try:
+            data = json.loads(self.state_path.read_text(encoding="utf-8"))
+            self.best_score = float(data.get("best_score", 0.0))
+            self.best_version = int(data.get("best_version", 0))
+            self.best_code = str(data.get("best_code", ""))
+            self.current_approach = str(data.get("current_approach", self.current_approach))
+            self.last_score = float(data.get("last_score", 0.0))
+            self.last_failed_cases = list(data.get("last_failed_cases", []))
+            self.plateau_streak = int(data.get("plateau_streak", 0))
+            self.history = list(data.get("history", []))[-20:]
+            self.arch_proposals = list(data.get("arch_proposals", []))[-10:]
+        except Exception:
+            pass
+
+    def _save_state(self) -> None:
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "best_score": round(self.best_score, 4),
+                "best_version": self.best_version,
+                "best_code": self.best_code,
+                "current_approach": self.current_approach,
+                "last_score": round(self.last_score, 4),
+                "last_failed_cases": self.last_failed_cases[:8],
+                "plateau_streak": self.plateau_streak,
+                "history": self.history[-20:],
+                "arch_proposals": self.arch_proposals[-10:],
+            }
+            self.state_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _extract_code(raw: str) -> str:
+        text = str(raw or "").strip()
+        if "```python" in text:
+            text = text.split("```python", 1)[1].split("```", 1)[0].strip()
+        elif "```" in text:
+            text = text.split("```", 1)[1].split("```", 1)[0].strip()
+        return text
+
+    def evaluate_code(self, code: str) -> tuple[float, int, int, List[str]]:
+        """Runs candidate code against all AGI benchmarks in SkillSandbox."""
+        if not code or "def run" not in code:
+            return 0.0, 0, len(self.benchmarks), ["no_run_function"]
+        tcs = [
+            SkillTestCase(
+                name=b["name"],
+                input_context=b["input"],
+                expected_keys=["ok"],
+                expected_ok=True,
+            )
+            for b in self.benchmarks
+        ]
+        rep = self.sandbox.verify_and_run(code, test_cases=tcs, include_robustness_probe=False)
+        if not rep.test_results:
+            return 0.0, 0, len(self.benchmarks), [rep.error_signature or "sandbox_error"]
+
+        passed = 0
+        failed: List[str] = []
+        for idx, b in enumerate(self.benchmarks):
+            if idx >= len(rep.test_results):
+                failed.append(f"{b['name']}:missing_result")
+                continue
+            tr = rep.test_results[idx]
+            out = tr.get("output") if isinstance(tr, dict) else None
+            try:
+                ok = bool(tr.get("ok")) and bool(b["check"](out))
+            except Exception:
+                ok = False
+            if ok:
+                passed += 1
+            else:
+                failed.append(f"{b['name']}:got={str(out)[:90]}")
+        score = passed / max(1, len(self.benchmarks))
+        return score, passed, len(self.benchmarks), failed
+
+    def _ask_teachers_for_iteration(
+        self,
+        approach: str,
+        failed_cases: List[str],
+        reading_context: str,
+    ) -> str:
+        """Escalates concrete benchmark failures to teachers (Gemini/Groq/Antigravity)."""
+        if self.dev_advisor is None or not getattr(self.dev_advisor, "enable_external_apis", False):
+            return ""
+        try:
+            from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest
+
+            q = (
+                f"Kísérleti megközelítés: {approach}\n"
+                f"Jelenlegi legjobb pontszám: {self.best_score:.0%}\n"
+                f"Elbukott benchmark esetek: {failed_cases[:4]}\n"
+                f"Olvasmány: {reading_context[:300]}\n"
+                f"Jelenlegi legjobb kód:\n```python\n{self.best_code[:900]}\n```\n"
+                "FELADAT: Mondd meg röviden, miért bukott el a fenti eseteken, és írj egy javított, stdlib-only "
+                "`def run(context: dict) -> dict` Python megoldást, ami kezeli a `abductive_root_cause`, "
+                "`causal_chain_planning` és `contradiction_filter` taskokat!"
+            )
+            resp = self.dev_advisor.ask(
+                AdvisorRequest(
+                    purpose=AdvisorPurpose.SKILL_REVIEW,
+                    topic=f"AGI Experiment v{self.best_version + 1}: {approach[:40]}",
+                    question=q,
+                    error_context="; ".join(failed_cases[:3]),
+                )
+            )
+            return (getattr(resp, "code_suggestion", "") or getattr(resp, "summary", "")) if resp else ""
+        except Exception:
+            return ""
+
+    def run_iteration(
+        self,
+        epistemic_query: str = "",
+        epistemic_summary: str = "",
+        candidate_code: Optional[str] = None,
+    ) -> ExperimentRecord:
+        """Executes one full scientific iteration and updates best_code iff score improves."""
+        approach = (epistemic_query or self.current_approach)[:80]
+        self.current_approach = approach
+        next_ver = len(self.history) + 1
+        teacher_used = False
+
+        code = self._extract_code(candidate_code or "")
+        if not code:
+            teacher_advice = ""
+            if self.plateau_streak >= 1 or self.best_score < 1.0:
+                teacher_advice = self._ask_teachers_for_iteration(
+                    approach=approach,
+                    failed_cases=self.last_failed_cases,
+                    reading_context=epistemic_summary,
+                )
+                if teacher_advice:
+                    teacher_used = True
+                    extracted = self._extract_code(teacher_advice)
+                    if "def run" in extracted:
+                        code = extracted
+
+            if (not code) and self.cortex_generate_fn is not None:
+                inbox_notes = ""
+                if self.teacher_inbox_fn is not None:
+                    try:
+                        inbox_notes = " | ".join(self.teacher_inbox_fn()[-2:])[:280]
+                    except Exception:
+                        pass
+                prompt = (
+                    f"AGI KÍSÉRLETI ITERÁCIÓ v{next_ver} | Megközelítés: {approach}\n"
+                    f"Olvasott forrás: {epistemic_summary[:350]}\n"
+                    f"Tanári megjegyzés: {inbox_notes}\n"
+                    f"Jelenlegi legjobb pontszám: {self.best_score:.0%} | Elbukott tesztek: {self.last_failed_cases[:3]}\n"
+                    f"Előző legjobb kód:\n```python\n{self.best_code[:700]}\n```\n"
+                    "Írj egyetlen ```python ... ``` modult `SKILL_META` + `def run(context: dict) -> dict` függvénnyel "
+                    "(csak stdlib: collections, re, json), ami a `context.get('task')` alapján megoldja:\n"
+                    "1) `abductive_root_cause`: adott `observations` és `rules` (`if`/`then`) alapján visszaadja `{'ok': True, 'cause': ...}`\n"
+                    "2) `causal_chain_planning`: adott `start`, `goal`, `actions` (`name`,`pre`,`add`) alapján BFS-sel visszaadja `{'ok': True, 'plan': [...]}`\n"
+                    "3) `contradiction_filter`: adott `obs_a`, `obs_b` (`kulcs:érték`) alapján visszaadja `{'ok': True, 'anomalies': [...]}`.\n"
+                )
+                try:
+                    code = self._extract_code(self.cortex_generate_fn(prompt))
+                except Exception:
+                    code = ""
+
+        score, passed, total, failed = self.evaluate_code(code)
+        promoted = False
+        if score > self.best_score:
+            self.best_score = score
+            self.best_version = next_ver
+            self.best_code = code
+            self.plateau_streak = 0
+            promoted = True
+        else:
+            self.plateau_streak += 1
+            if self.plateau_streak >= 2 and self.best_score < 1.0:
+                self.arch_proposals.append(
+                    {
+                        "ts": time.time(),
+                        "approach": approach,
+                        "best_score": round(self.best_score, 4),
+                        "bottleneck": failed[:3],
+                        "proposal": f"A(z) '{approach}' megközelítés {self.best_score:.0%}-on megrekedt; struktúra- vagy algoritmusváltás szükséges a(z) {failed[:2]} esetekhez.",
+                    }
+                )
+
+        self.last_score = score
+        self.last_failed_cases = failed
+        rec = ExperimentRecord(
+            version=next_ver,
+            approach=approach,
+            score=score,
+            passed_cases=passed,
+            total_cases=total,
+            failed_cases=failed,
+            promoted=promoted,
+            teacher_used=teacher_used,
+        )
+        self.history.append(rec.to_dict())
+        self._save_state()
+        return rec
+
+    def get_summary(self) -> Dict[str, Any]:
+        return {
+            "current_approach": self.current_approach,
+            "best_score": round(self.best_score, 4),
+            "best_version": self.best_version,
+            "last_score": round(self.last_score, 4),
+            "last_failed_cases": self.last_failed_cases[:4],
+            "plateau_streak": self.plateau_streak,
+            "iterations": len(self.history),
+            "history": self.history[-5:],
+            "arch_proposals": self.arch_proposals[-3:],
+        }

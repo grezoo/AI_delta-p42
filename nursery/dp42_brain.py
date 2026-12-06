@@ -48,6 +48,7 @@ from memory import HippocampusNREM, NREMWatchdog, REMSandbox, SleepHysteresis
 from memory.episodic_memory import EpisodicMemoryStore
 from memory.semantic_vector_store import SemanticVectorStore
 from modules import AmygdalaOverride, PrefrontalCortex, SynesthesiaMixer, analyze_partner_emotion
+from nursery.experiment_lab import AGIExperimentLab
 from modules.emotion_mapper import EmotionTracker
 from nursery.browser_agent import BrowserAgent
 from nursery.causal_planner import CausalPlanner
@@ -257,6 +258,14 @@ class SovereignBrain:
             dev_advisor_bridge=self.dev_advisor_bridge,
             policy_hints_fn=lambda: self.self_policy.format_active(limit=4),
         )
+        self.experiment_lab = AGIExperimentLab(
+            sandbox=self.skill_sandbox,
+            state_path=eff_mem_dir / "experiment_lab_state.json",
+            cortex_generate_fn=self._generate_code_with_cortex if enable_cortex else None,
+            dev_advisor=self.dev_advisor_bridge,
+            teacher_inbox_fn=lambda: list(self._live_teacher_replies),
+        )
+        self._last_experiment_ts: float = 0.0
         self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
         self.episodic_store = EpisodicMemoryStore(store_dir=eff_mem_dir)
         self.hybrid_memory = HybridMemorySystem(
@@ -906,6 +915,19 @@ class SovereignBrain:
                 if res.get("ok"):
                     self.mission_engine.mark_skill_verified(goal)
                     self._publish_packet("SkillCortex", "PFC", f"Python eszköz aktív: {res.get('message') or res.get('skill_id')}", salience=0.78)
+                now_exp = time.perf_counter()
+                if (now_exp - self._last_experiment_ts) >= 45.0 and self.experiment_lab.best_score < 1.0:
+                    self._last_experiment_ts = now_exp
+                    with self._lock:
+                        eq = self._latest_epistemic_query
+                        es = self._latest_epistemic_summary
+                    exp_rec = self.experiment_lab.run_iteration(epistemic_query=eq, epistemic_summary=es)
+                    self._publish_packet(
+                        "ExperimentLab",
+                        "PFC",
+                        f"AGI kísérlet v{exp_rec.version} ({exp_rec.approach}): {exp_rec.score:.0%} ({exp_rec.passed_cases}/{exp_rec.total_cases}) | promoted={exp_rec.promoted}",
+                        salience=0.82 if exp_rec.promoted else 0.55,
+                    )
             except Exception as exc:
                 logger.warning(f"SkillCortex error: {exc}")
 

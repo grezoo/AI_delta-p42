@@ -189,3 +189,85 @@ def test_skill_synthesizer_rejects_constant_stub(tmp_path):
     assert rep.passed is False
     assert "constant_stub_ignores_context" in (rep.error_signature or "")
     assert "constant_stub_test" not in reg.skills
+
+
+def test_experiment_lab_iterates_measures_rejects_regression_and_proposes_arch_change(tmp_path):
+    """AGIExperimentLab must measure real accuracy, reject regressions, emit arch proposals on plateau, and promote genuine improvements."""
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+    from nursery.experiment_lab import AGIExperimentLab
+
+    guard = SafetyGuard(workspace_root=tmp_path)
+    sbx = SkillSandbox(safety_guard=guard, timeout_s=4.0)
+    lab = AGIExperimentLab(sandbox=sbx, state_path=tmp_path / "exp_state.json")
+
+    v1_partial = """
+def run(context: dict) -> dict:
+    t = context.get("task", "")
+    if t == "contradiction_filter":
+        a = dict(x.split(":", 1) for x in context.get("obs_a", []) if ":" in x)
+        b = dict(x.split(":", 1) for x in context.get("obs_b", []) if ":" in x)
+        anom = [k for k in set(a) | set(b) if a.get(k) != b.get(k)]
+        return {"ok": True, "anomalies": sorted(anom)}
+    return {"ok": True}
+"""
+    r1 = lab.run_iteration(epistemic_query="Contradiction Baseline", candidate_code=v1_partial)
+    assert r1.promoted is True
+    assert 0.2 <= r1.score < 0.6
+    assert len(r1.failed_cases) >= 4
+
+    # v2 regression (scores 0.0) -> must NOT overwrite best_score or best_version
+    r2 = lab.run_iteration(epistemic_query="Broken Attempt", candidate_code="def run(c): return {'ok': True}")
+    assert r2.promoted is False
+    assert r2.score < r1.score
+    assert lab.best_version == 1
+
+    # v3 another plateau -> must emit a structured arch_change_proposal
+    r3 = lab.run_iteration(epistemic_query="Broken Attempt 2", candidate_code="def run(c): return {'ok': True}")
+    assert r3.promoted is False
+    assert len(lab.arch_proposals) >= 1
+
+    # v4 full solver (abduction + BFS planning + contradiction) -> 100% promoted
+    v4_full = """
+from collections import deque
+
+def run(context: dict) -> dict:
+    t = context.get("task", "")
+    if t == "abductive_root_cause":
+        obs = set(context.get("observations", []))
+        best_rule, best_hits = "", -1
+        for rule in context.get("rules", []):
+            hits = len(obs & set(rule.get("then", [])))
+            if hits > best_hits:
+                best_hits = hits
+                best_rule = ",".join(rule.get("if", []))
+        return {"ok": True, "cause": best_rule}
+    if t == "causal_chain_planning":
+        start = frozenset(context.get("start", []))
+        goal = set(context.get("goal", []))
+        actions = context.get("actions", [])
+        q = deque([(start, [])])
+        seen = {start}
+        while q:
+            st, path = q.popleft()
+            if goal.issubset(st):
+                return {"ok": True, "plan": path}
+            for act in actions:
+                if set(act.get("pre", [])).issubset(st):
+                    nxt = frozenset(set(st) | set(act.get("add", [])))
+                    if nxt not in seen:
+                        seen.add(nxt)
+                        q.append((nxt, path + [act["name"]]))
+        return {"ok": True, "plan": []}
+    if t == "contradiction_filter":
+        a = dict(x.split(":", 1) for x in context.get("obs_a", []) if ":" in x)
+        b = dict(x.split(":", 1) for x in context.get("obs_b", []) if ":" in x)
+        anom = [k for k in set(a) | set(b) if a.get(k) != b.get(k)]
+        return {"ok": True, "anomalies": sorted(anom)}
+    return {"ok": True}
+"""
+    r4 = lab.run_iteration(epistemic_query="Abductive + Causal BFS", candidate_code=v4_full)
+    assert r4.promoted is True
+    assert r4.score == 1.0
+    assert lab.best_version == 4
+    assert lab.best_score == 1.0
