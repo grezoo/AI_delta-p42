@@ -480,6 +480,11 @@ def test_teacher_exam_loop_grades_and_records_feedback(tmp_path):
     assert backlog.summary()["open_count"] == 1
     assert backlog.summary()["top_open"][0]["source"].endswith("_exam")
 
+    # End-to-end SovereignBrain teacher_exam must also populate _dev_requests (never 'nincs')
+    ex_brain = brain.teacher_exam.run_exam()
+    assert ex_brain["avg_score"] > 0
+    assert len(brain._dev_requests) >= 1
+
 
 def test_v3_self_improvement_pipeline_never_returns_no_weakness(tmp_path):
     """V3 pipeline must flag defensive 'no weakness' replies, map to SELF_MODEL, and persist backlog."""

@@ -269,12 +269,21 @@ class SovereignBrain:
         )
         self._last_experiment_ts: float = 0.0
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
+        def _on_exam_backlog(item: Dict[str, Any]) -> None:
+            self.v3_pipeline.backlog.add_item(**item)
+            self._record_dev_request(
+                f"[{item.get('component', 'SELF_MODEL')}] {item.get('problem', '')} -> Javaslat: {item.get('proposal', '')}",
+                goal="SELF_IMPROVEMENT",
+                escalate_bridge=False,
+                target="antigravity",
+            )
+
         self.teacher_exam = TeacherExamLoop(
             dev_advisor=self.dev_advisor_bridge,
             respond_fn=lambda txt, sess, mode: self.respond_to_bridge(txt, session=sess, mode=mode),
             state_path=eff_mem_dir / "teacher_exam_state.json",
             on_feedback=lambda msg: self._live_teacher_replies.append(msg),
-            on_backlog=lambda item: self.v3_pipeline.backlog.add_item(**item),
+            on_backlog=_on_exam_backlog,
         )
         self._last_teacher_exam_ts: float = 0.0
         self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
@@ -603,6 +612,13 @@ class SovereignBrain:
             )
             top_gap = (v3_cycle.get("ranked_gaps") or [{}])[0].get("component", "SELF_MODEL")
             last_crit = f"V3:{top_gap} -> {v3_cycle.get('plan', {}).get('proposal', '')[:90]}"
+            if v3_cycle.get("evaluation", {}).get("errors") or not self._dev_requests:
+                self._record_dev_request(
+                    v3_cycle.get("dev_request", {}).get("task", last_crit),
+                    goal="SELF_IMPROVEMENT",
+                    escalate_bridge=False,
+                    target="antigravity",
+                )
         except Exception:
             pass
         internal_thought = (

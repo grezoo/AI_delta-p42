@@ -463,7 +463,14 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "epistemic_summary": out.latest_epistemic_summary,
                     "latest_thought": out.latest_thought,
                     "bus_packets": out.bus_packets,
-                    "dev_requests": out.dev_requests,
+                    "dev_requests": (
+                        list(out.dev_requests)
+                        if out.dev_requests
+                        else [
+                            f"[{it.get('component','SELF_MODEL')}] {it.get('problem','')} -> {it.get('proposal','')}"
+                            for it in ((brain.v3_pipeline.backlog.summary().get("top_open") or []) if hasattr(brain, "v3_pipeline") else [])
+                        ]
+                    ),
                     "teacher_replies": _read_teacher_replies(brain),
                     "active_topic": getattr(brain, "_active_topic", ""),
                     "self_model": brain.self_awareness.get_self_model(),
