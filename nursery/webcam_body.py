@@ -546,6 +546,9 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                         "new_topic_allowed": getattr(brain, "_new_topic_allowed", True),
                         "research_dead_end": getattr(brain, "_research_dead_end", False),
                         "research_roi_tail": list(getattr(brain, "_research_roi_history", []))[-3:],
+                        "research_calls_count": getattr(brain, "_research_calls_count", 0),
+                        "blocked_research_count": getattr(brain, "_blocked_research_count", 0),
+                        "current_task": getattr(brain, "_active_topic", ""),
                         "bottleneck": getattr(brain, "_repair_bottleneck", "none"),
                     },
                 }
@@ -562,6 +565,9 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                         "new_topic_allowed": gate["new_topic_allowed"],
                         "research_dead_end": gate["research_dead_end"],
                         "research_roi_tail": list(getattr(brain, "_research_roi_history", []))[-3:],
+                        "research_calls_count": getattr(brain, "_research_calls_count", 0),
+                        "blocked_research_count": getattr(brain, "_blocked_research_count", 0),
+                        "current_task": getattr(brain, "_active_topic", ""),
                         "bottleneck": gate["largest_bottleneck"],
                     }
                 except Exception:

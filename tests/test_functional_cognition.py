@@ -788,3 +788,58 @@ def test_teacher_protocol_v2_repair_mode_learning_debt_and_research_roi(tmp_path
         res_roi = brain.record_research_roi(f"r{idx}", knowledge_gain=0.5, capability_gain=0.0, audit_impact=0.0)
     assert res_roi["gate"]["research_dead_end"] is True
     assert brain._research_allowed is False
+
+
+def test_repair_mode_100_ticks_zero_web_searches(tmp_path, monkeypatch):
+    """Proof: Under Audit=60% (research_allowed=False), 100 ticks execute 0 web searches and switch goal to REPAIR."""
+    from nursery.dp42_brain import SensoryFrame, SovereignBrain
+
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=True,
+    )
+    network_calls = []
+    monkeypatch.setattr(brain.epistemic_forager, "search_web_direct", lambda *a, **kw: network_calls.append(("search", a)) or [])
+    monkeypatch.setattr(brain.epistemic_forager, "read_url", lambda *a, **kw: network_calls.append(("url", a)) or [])
+
+    audit_60 = {
+        "passed": 6,
+        "total": 10,
+        "checks": {
+            "1_growth_claim": {"status": "FAIL"},
+            "2_new_capability": {"status": "PASS"},
+            "3_learning": {"status": "FAIL"},
+            "4_world_model": {"status": "PASS"},
+            "5_curiosity_engine": {"status": "FAIL"},
+            "6_backlog": {"status": "PASS"},
+            "7_teacher": {"status": "PASS"},
+            "8_implementation": {"status": "PASS"},
+            "9_holdout": {"status": "PASS"},
+            "10_daily_proof": {"status": "FAIL"},
+        },
+    }
+    brain.evaluate_learning_first_gate(audit_60)
+    assert brain._research_allowed is False
+
+    # Force direct forage paths + 100 sensory ticks
+    assert brain._curiosity_forage_guarded("AGI szuperintelligencia") == ""
+    brain._run_epistemic_search("AGI definicio", force=False)
+    brain._last_experiment_ts = 0.0
+    brain._maybe_run_experiment_iteration()
+
+    last_out = None
+    for idx in range(100):
+        frame = SensoryFrame(
+            audio_rms=0.01,
+            maslow_overrides={3: 0.95},
+        )
+        last_out = brain.step(frame)
+
+    assert len(network_calls) == 0
+    assert brain._research_calls_count == 0
+    assert brain._blocked_research_count >= 2
+    assert last_out is not None and last_out.active_goal == "REPAIR"
+    assert brain._active_topic == "Generate experiment for FAIL: 3_learning"

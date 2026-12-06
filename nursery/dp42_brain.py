@@ -281,6 +281,8 @@ class SovereignBrain:
         self._research_dead_end: bool = False
         self._repair_bottleneck: str = "none"
         self._last_audit_res: Dict[str, Any] = {}
+        self._research_calls_count: int = 0
+        self._blocked_research_count: int = 0
         self.v3_pipeline = V3SelfImprovementPipeline(backlog_path=eff_mem_dir / "improvement_backlog.json")
         self.v4_lifecycle = V4LifecycleManager(state_path=eff_mem_dir / "v4_lifecycle.json")
         def _on_exam_backlog(item: Dict[str, Any]) -> None:
@@ -315,7 +317,7 @@ class SovereignBrain:
         )
         self.curiosity_engine = CuriosityEngine(
             state_path=eff_mem_dir / "curiosity_state.json",
-            forage_fn=lambda q: getattr(self.epistemic_forager.forage(q, max_results=2), "summary", "") if self.enable_epistemic_foraging else "",
+            forage_fn=self._curiosity_forage_guarded,
             record_memory_fn=lambda k, s: self.hybrid_memory.record_experience(source="curiosity", topic=k, summary=s, importance=0.88),
             on_backlog=_on_exam_backlog,
         )
@@ -1076,14 +1078,18 @@ class SovereignBrain:
         self._last_experiment_ts = now_exp
         rec_q = self.experiment_lab.get_recommended_reading_query()
         if rec_q and self.enable_epistemic_foraging:
-            try:
-                f_res = self.epistemic_forager.forage(rec_q, max_results=2)
-                if f_res and getattr(f_res, "summary", ""):
-                    with self._lock:
-                        self._latest_epistemic_query = rec_q
-                        self._latest_epistemic_summary = str(f_res.summary)[:800]
-            except Exception:
-                pass
+            if not self._research_allowed or self._repair_mode:
+                self._blocked_research_count += 1
+            else:
+                try:
+                    self._research_calls_count += 1
+                    f_res = self.epistemic_forager.search_web_direct(rec_q)
+                    if f_res:
+                        with self._lock:
+                            self._latest_epistemic_query = rec_q
+                            self._latest_epistemic_summary = str(f_res[0].get("summary", f_res[0]))[:800]
+                except Exception:
+                    pass
         with self._lock:
             eq = self._latest_epistemic_query
             es = self._latest_epistemic_summary
@@ -1439,8 +1445,20 @@ class SovereignBrain:
         gate = self.evaluate_learning_first_gate(self._last_audit_res)
         return {"entry": entry, "gate": gate}
 
+    def _curiosity_forage_guarded(self, query: str) -> str:
+        """Guards CuriosityEngine foraging behind enable_epistemic_foraging AND _research_allowed."""
+        if not self.enable_epistemic_foraging:
+            return ""
+        if not self._research_allowed or self._repair_mode:
+            self._blocked_research_count += 1
+            return ""
+        self._research_calls_count += 1
+        res = self.epistemic_forager.search_web_direct(query)
+        return str((res[0].get("summary", "") if isinstance(res, list) and res else "") or "")
+
     def _run_epistemic_search(self, query: str, force: bool = False) -> None:
         if not force and (self._repair_mode or not self._research_allowed):
+            self._blocked_research_count += 1
             return
         now = time.perf_counter()
         if not force and (now - self._last_epistemic_time) < 6.0:
@@ -1450,6 +1468,7 @@ class SovereignBrain:
             self.amygdala_gate.trip(dlp)
             return
         self._last_epistemic_time = now
+        self._research_calls_count += 1
         if query.strip().startswith(("http://", "https://")):
             ok_u, why_u = SafetyGuard.validate_url(query.strip(), autonomous=False)
             if not ok_u:
@@ -2622,17 +2641,26 @@ class SovereignBrain:
             )
             self.amygdala.threat_limit = goal.amygdala_threat_limit
             self._explore_gain = goal.explore_gain * (1.5 if self._high_dissonance_ticks >= 25 else 1.0)
+            effective_goal = "REPAIR" if (self._repair_mode or not self._research_allowed) and goal.goal_type == "RESEARCH" else goal.goal_type
             with self._lock:
-                self._active_goal = goal.goal_type
+                self._active_goal = effective_goal
+                if effective_goal == "REPAIR":
+                    repair_task = f"Generate experiment for FAIL: {self._repair_bottleneck}"
+                    self._active_topic = repair_task
+                    self.working_memory.foreground.goal_type = "REPAIR"
+                    self.working_memory.touch_foreground(topic=repair_task)
                 self._beta_synesthesia = beta_syn
                 self._language_temperature = temp_t
                 if gw_pkt is not None:
                     self._workspace_broadcast = f"{gw_pkt.source_module}: {gw_pkt.summary[:100]}"
             if (goal.goal_type == "RESEARCH" or self._high_dissonance_ticks >= 25) and self.enable_epistemic_foraging and (t_now - self._last_epistemic_time) >= 14.0 and (t_now - self._last_human_chat_time) >= 12.0:
-                try:
-                    self._foraging_queue.put_nowait(("__BORED__", False))
-                except queue.Full:
-                    pass
+                if self._repair_mode or not self._research_allowed:
+                    self._blocked_research_count += 1
+                else:
+                    try:
+                        self._foraging_queue.put_nowait(("__BORED__", False))
+                    except queue.Full:
+                        pass
 
         if self._tick % 25 == 0:
             ok_canon, canon_msg = self.dynamic_core.check_canon_integrity()
