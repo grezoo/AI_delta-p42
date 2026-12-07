@@ -106,7 +106,7 @@ def run(context: dict) -> dict:
             "SZIGORÚ SZABÁLYOK:\n"
             "- KIZÁRÓLAG ezek importálhatók: math, statistics, re, json, collections, itertools, numpy.\n"
             "- CSAK azt a modult importáld a fenti listából, amelyet a `run()` ténylegesen használ is (ne másolj be felesleges importokat!).\n"
-            "- SZIGORÚAN TILOS bármilyen más modul vagy dinamikus builtin (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, socket, urllib, eval, exec, compile, open, getattr, setattr, __import__; és még szöveges listákban/kommentekben se írd le a 'subprocess', 'user data', 'login data' szavakat!). Kód-/szintaxis-elemzéshez is tiszta `re` és sztring/sor-elemzést használj `ast`/`compile` nélkül!\n"
+            "- SZIGORÚAN TILOS bármilyen más modul vagy dinamikus builtin (TILOS: os, sys, ast, traceback, textwrap, pathlib, typing, socket, urllib, requests, httpx, matplotlib, pandas, scipy, PIL, eval, exec, compile, open, getattr, setattr, __import__; és még szöveges listákban/kommentekben se írd le a 'subprocess', 'user data', 'login data' szavakat!). Kód-/szintaxis-elemzéshez is tiszta `re` és sztring/sor-elemzést használj `ast`/`compile` nélkül!\n"
             "- Kötelező: `SKILL_META = {'name': ..., 'description': ...}` és `def run(context: dict) -> dict`.\n"
             "- FONTOS: A `run(context)` valóban dolgozza fel a `context` bemenetet (pl. `obs_a`, `obs_b`, `text`, `query`, `items`, `values`), és adjon vissza tartalmas, a feladathoz illő számított eredménykulcsokat az `'ok': True` mellett! Üres `{}` bemeneten is fusson le hiba nélkül.\n"
             "- CSAK egyetlen ```python ... ``` kódblokkot írj, magyarázat nélkül!\n"

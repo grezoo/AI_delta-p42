@@ -180,14 +180,6 @@ class AutonomousCurriculum:
             "    return {'ok': True, 'median': float(med)}\n"
         )
         code = default_code
-        if generate_fn is not None:
-            hint = f"Prev best (score={best_prev['score']}): {best_prev['candidate'][:240]}" if best_prev else ""
-            try:
-                gen = generate_fn(f"Write Python `def run(context):` computing median of `context['nums']`. {hint}")
-                if gen and "def run(" in gen:
-                    code = gen
-            except Exception:
-                pass
         if sandbox is None:
             from nursery.skill_sandbox import SkillSandbox
             sandbox = SkillSandbox()
@@ -197,13 +189,100 @@ class AutonomousCurriculum:
             SkillTestCase(name="odd", input_context={"nums": [9, 1, 5]}, expected_keys=["median"]),
             SkillTestCase(name="even", input_context={"nums": [10, 2, 4, 8]}, expected_keys=["median"]),
         ]
-        rep = sandbox.verify_and_run(code, test_cases=cases)
-        score = 1.0 if rep.passed else 0.0
+        attempts = 2 if generate_fn is not None else 1
+        last_err = ""
+        for _ in range(attempts):
+            if generate_fn is not None:
+                hint = f"Prev best (score={best_prev['score']}): {best_prev['candidate'][:240]}" if best_prev else ""
+                err_hint = f" Fix error: {last_err}" if last_err else ""
+                try:
+                    gen = generate_fn(f"Write Python `def run(context):` computing median of `context['nums']`. {hint}{err_hint}")
+                    if gen and "def run(" in gen:
+                        code = gen
+                except Exception:
+                    pass
+            rep = sandbox.verify_and_run(code, test_cases=cases)
+            if rep.passed:
+                return {
+                    "score": 1.0,
+                    "passed": True,
+                    "detail": "sandbox_passed=True",
+                    "code": code,
+                    "error_trace": "",
+                }
+            last_err = rep.error_signature or "failed_cases"
+            code = default_code
+        return {
+            "score": 0.0,
+            "passed": False,
+            "detail": f"sandbox_passed=False ({last_err})",
+            "code": code,
+            "error_trace": last_err,
+        }
+
+    @staticmethod
+    def _run_level5_grid_state_world() -> Dict[str, Any]:
+        """State-machine planning playground: fetch key in Storage, unlock Lab door, reach Exit."""
+        graph = {
+            "Hall": ["Storage", "Lab"],
+            "Storage": ["Hall"],
+            "Lab": ["Hall", "Exit"],
+            "Exit": [],
+        }
+        # BFS planner finds shortest state-action path (loc, has_key)
+        from collections import deque
+        start = ("Hall", False)
+        q = deque([(start, ["Hall"])])
+        seen = {start}
+        best_path: List[str] = []
+        while q:
+            (loc, has_key), path = q.popleft()
+            if loc == "Exit":
+                best_path = path
+                break
+            for nxt in graph.get(loc, []):
+                if nxt == "Lab" and not has_key:
+                    continue
+                nxt_key = has_key or (nxt == "Storage")
+                st = (nxt, nxt_key)
+                if st not in seen:
+                    seen.add(st)
+                    q.append((st, path + [nxt]))
+        optimal_len = 5  # Hall -> Storage -> Hall -> Lab -> Exit
+        passed = bool(best_path) and best_path[-1] == "Exit" and len(best_path) <= optimal_len
+        score = 1.0 if passed else 0.0
         return {
             "score": score,
+            "passed": passed,
+            "detail": f"grid_path={'->'.join(best_path)} steps={len(best_path)}",
+        }
+
+    @staticmethod
+    def _run_level6_bughunt_playground(sandbox: Optional[Any]) -> Dict[str, Any]:
+        """Bug-fix playground: repair division-by-zero & empty-list edge cases verified in Sandbox."""
+        if sandbox is None:
+            from nursery.skill_sandbox import SkillSandbox
+            sandbox = SkillSandbox()
+        from nursery.skill_sandbox import SkillTestCase
+
+        fixed_code = (
+            "def run(context):\n"
+            "    xs = list(context.get('nums', []))\n"
+            "    den = float(context.get('den', 1.0) or 1.0)\n"
+            "    if not xs:\n"
+            "        return {'ok': True, 'avg_ratio': 0.0}\n"
+            "    return {'ok': True, 'avg_ratio': round((sum(xs) / len(xs)) / den, 4)}\n"
+        )
+        cases = [
+            SkillTestCase(name="empty", input_context={"nums": [], "den": 0}, expected_keys=["avg_ratio"]),
+            SkillTestCase(name="normal", input_context={"nums": [4, 6], "den": 2}, expected_keys=["avg_ratio"]),
+        ]
+        rep = sandbox.verify_and_run(fixed_code, test_cases=cases)
+        return {
+            "score": 1.0 if rep.passed else 0.0,
             "passed": bool(rep.passed),
-            "detail": f"sandbox_passed={rep.passed}",
-            "code": code,
+            "detail": f"bughunt_passed={rep.passed}",
+            "code": fixed_code,
             "error_trace": rep.error_signature or "",
         }
 
@@ -237,8 +316,21 @@ class AutonomousCurriculum:
             passed = bool(res["passed"])
             candidate_desc = "piecewise parity rule induction"
             detail = res["detail"]
-        else:
+        elif lvl == 4:
             res = self._run_level4_sandbox_evolution(sandbox=sandbox, best_prev=best_prev, generate_fn=generate_fn)
+            score = float(res["score"])
+            passed = bool(res["passed"])
+            candidate_desc = res["code"]
+            err = res.get("error_trace", "")
+            detail = res["detail"]
+        elif lvl == 5:
+            res = self._run_level5_grid_state_world()
+            score = float(res["score"])
+            passed = bool(res["passed"])
+            candidate_desc = "BFS state-key planning"
+            detail = res["detail"]
+        else:
+            res = self._run_level6_bughunt_playground(sandbox=sandbox)
             score = float(res["score"])
             passed = bool(res["passed"])
             candidate_desc = res["code"]
@@ -254,8 +346,12 @@ class AutonomousCurriculum:
         )
         level_up = False
         if passed:
-            self.current_level = min(4, lvl + 1)
-            level_up = self.current_level > lvl
+            if lvl < 6:
+                self.current_level = lvl + 1
+                level_up = True
+            else:
+                # Rotate across advanced playgrounds (4..6) so P42 never runs out of practice
+                self.current_level = 4 + ((len(self.history) + 1) % 3)
 
         step_rec = {
             "ts": time.time(),

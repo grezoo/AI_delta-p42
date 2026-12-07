@@ -1129,3 +1129,55 @@ def test_autonomous_curriculum_escalates_levels_1_to_4_and_sleeps_validated_only
     hits = mem.semantic.query(None, query_text="Validált Python median", top_k=5)
     assert mem.semantic.count() == 1
     assert any("Validált Python median" in h.text for h in hits)
+
+
+def test_playgrounds_levels_4_to_6_and_dgm_self_harness(tmp_path):
+    """AutonomousCurriculum reaches Levels 5-6 (GridStateWorld, BugHunt) + AZR fixer + DGM SelfPolicy."""
+    from nursery.autonomous_curriculum import AutonomousCurriculum
+    from nursery.dp42_brain import SovereignBrain
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+
+    curr = AutonomousCurriculum(state_path=tmp_path / "c2.json", db_path=tmp_path / "db2.json")
+    sbx = SkillSandbox(safety_guard=SafetyGuard(workspace_root=tmp_path))
+
+    # Simulate AZR error-fixer loop on Level 4: 1st attempt broken, 2nd fixes it
+    attempts = []
+
+    def _mock_azr_fixer(prompt: str) -> str:
+        attempts.append(prompt)
+        if len(attempts) == 1:
+            return "def run(context):\n    return {'ok': True}"  # missing 'median' key -> fails test
+        return (
+            "def run(context):\n"
+            "    s = sorted(context.get('nums', []))\n"
+            "    if not s:\n"
+            "        return {'ok': True, 'median': 0.0}\n"
+            "    n = len(s)\n"
+            "    med = s[n // 2] if n % 2 == 1 else (s[n // 2 - 1] + s[n // 2]) / 2.0\n"
+            "    return {'ok': True, 'median': float(med)}\n"
+        )
+
+    levels = []
+    for _ in range(6):
+        st = curr.run_step(sandbox=sbx, generate_fn=_mock_azr_fixer if curr.current_level == 4 else None)
+        levels.append(st["level"])
+        assert st["passed"] is True
+    assert levels == [1, 2, 3, 4, 5, 6]
+    assert len(attempts) == 2 and "Fix error" in attempts[1]
+
+    # DGM Self-Harness mutates SelfPolicy when TeacherExam flags a weakness
+    brain = SovereignBrain(
+        graph_path=tmp_path / "g.pt",
+        weights_path=None,
+        enable_cortex=False,
+        enable_vlm=False,
+        enable_epistemic_foraging=False,
+    )
+    brain._apply_dgm_harness_feedback({
+        "decision": "ELVET",
+        "avg_score": 6.2,
+        "weakest": "SELF_MODEL",
+        "improvement_hint": "Mindig ellenőrizd a nyers számokat válasz előtt.",
+    })
+    assert "ellenőrizd a nyers számokat" in brain.self_policy.format_active(5)

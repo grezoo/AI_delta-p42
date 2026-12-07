@@ -1133,9 +1133,31 @@ class SovereignBrain:
             self._last_teacher_exam_ts = now_exp
             try:
                 ex = self.teacher_exam.run_exam()
+                self._apply_dgm_harness_feedback(ex)
                 self._publish_packet("TeacherExam", "PFC", f"Tanári vakteszt átlag: {ex.get('avg_score', 0)}/10 | gyenge: {ex.get('weakest', '-')}", salience=0.82)
             except Exception as exc:
                 logger.warning(f"TeacherExam error: {exc}")
+
+    def _apply_dgm_harness_feedback(self, ex: Dict[str, Any]) -> None:
+        """DGM Self-Harness: mutates SelfPolicy rules from TeacherExam bottlenecks and tracks outcome."""
+        if not isinstance(ex, dict):
+            return
+        positive = str(ex.get("decision", "")) == "MEGTART" and float(ex.get("avg_score", 0.0) or 0.0) >= 8.5
+        weak = str(ex.get("weakest", "") or "")
+        self.self_policy.record_outcome(positive=positive, error_reason=weak)
+        if not positive:
+            hint = str(
+                ex.get("improvement_hint")
+                or (ex.get("verdict") or {}).get("recommended_backlog_item")
+                or ""
+            ).strip()
+            if hint:
+                self.self_policy.propose_or_update(
+                    rule=hint,
+                    source="dgm_teacher_exam",
+                    trigger_cue=weak,
+                    reason=f"exam={ex.get('avg_score', 0)}/10",
+                )
 
     def _skill_loop(self) -> None:
         while self._cortex_running:
@@ -1373,6 +1395,23 @@ class SovereignBrain:
                     or self._repair_mode
                     or not self._research_allowed
                 ):
+                    if (self._repair_mode or not self._research_allowed or self._untested_forage_count >= 1) and (now - getattr(self, "_last_playground_ts", 0.0)) >= 12.0:
+                        self._last_playground_ts = now
+                        try:
+                            c_step = self.autonomous_curriculum.run_step(sandbox=self.skill_sandbox)
+                            self.hybrid_memory.record_experience(
+                                source="playground",
+                                topic=f"Level {c_step['level']}",
+                                summary=f"Bored->Playground L{c_step['level']}: {c_step['detail']}",
+                                goal_type="LEARNING",
+                                action_taken="playground_step",
+                                strategy_id="azr_openevolve",
+                                outcome_status="success" if c_step["passed"] else "neutral",
+                                salience=0.76 if c_step["passed"] else 0.45,
+                                metadata={"validated": c_step["validated"], "capability_gain": c_step["capability_gain"]},
+                            )
+                        except Exception:
+                            pass
                     continue
                 self._last_epistemic_time = now
                 self._untested_forage_count += 1
