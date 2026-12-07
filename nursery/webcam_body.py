@@ -331,6 +331,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
         on_copilot_challenge=lambda sess, ch: brain.respond_to_bridge(ch, session=sess, mode="challenge"),
         on_run_exam=lambda: brain.teacher_exam.run_exam(),
         on_mcw1_backlog=lambda it: brain.v3_pipeline.backlog.add_item(**it),
+        on_run_curriculum=lambda: brain.autonomous_curriculum.run_step(sandbox=brain.skill_sandbox),
     )
     port = dash.start()
     print(f"ΔP-42 Live Dashboard: http://127.0.0.1:{port}")
@@ -528,6 +529,7 @@ def run_webcam_loop(camera_index: int = 0, no_vlm: bool = False, max_seconds: Op
                     "v3_improvement": brain.v3_pipeline.get_summary() if hasattr(brain, "v3_pipeline") else {},
                     "v4_lifecycle": brain.v4_lifecycle.get_summary() if hasattr(brain, "v4_lifecycle") else {},
                     "curiosity": brain.curiosity_engine.get_summary() if hasattr(brain, "curiosity_engine") else {},
+                    "autonomous_curriculum": brain.autonomous_curriculum.get_summary() if hasattr(brain, "autonomous_curriculum") else {},
                     "safety_blocked": brain.amygdala_gate.is_blocked() if hasattr(brain, "amygdala_gate") else False,
                     "hybrid_memory": {
                         "semantic": brain.semantic_store.count() if hasattr(brain, "semantic_store") else 0,

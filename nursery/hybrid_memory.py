@@ -155,7 +155,7 @@ class HybridMemorySystem:
             error_signature=error_signature,
             metadata=metadata,
         )
-        if ep is not None and (promote_semantic or salience >= 0.65 or outcome_status == "success"):
+        if ep is not None and promote_semantic and outcome_status != "failure":
             if len((summary or "").strip()) >= 16:
                 self.semantic.add(
                     text=summary,
@@ -173,14 +173,18 @@ class HybridMemorySystem:
         replay_fn: Optional[Callable[[], Dict[str, Any]]] = None,
         shy_fn: Optional[Callable[[], None]] = None,
     ) -> Dict[str, Any]:
-        """2-Phase Commit NREM/REM sleep: stage .bak -> commit -> verify readback -> mark consolidated."""
+        """2-Phase Commit NREM/REM sleep: promotes ONLY validated / gain>0 memories to SemanticStore."""
         drained = self.episodic.transient.drain()
         promoted = 0
+        skipped_unvalidated = 0
         consolidated_ids: List[str] = []
 
         for ep, vec in drained:
             consolidated_ids.append(ep.episode_id)
-            if ep.summary and (ep.outcome_status == "success" or ep.salience >= 0.55):
+            meta = getattr(ep, "metadata", None) or {}
+            cap_gain = float(meta.get("capability_gain", 0.0) or 0.0)
+            is_validated = bool(meta.get("validated")) or ep.outcome_status == "success" or cap_gain > 0.0
+            if ep.summary and ep.outcome_status != "failure" and is_validated:
                 _, is_new = self.semantic.add(
                     text=ep.summary,
                     vec_48d=vec,
@@ -193,6 +197,8 @@ class HybridMemorySystem:
                 )
                 if is_new:
                     promoted += 1
+            else:
+                skipped_unvalidated += 1
 
         self.semantic.stage_backup()
         self.episodic.stage_backup()
@@ -237,6 +243,7 @@ class HybridMemorySystem:
         return {
             "status": "COMMITTED",
             "promoted_semantic": promoted,
+            "skipped_unvalidated": skipped_unvalidated,
             "consolidated_episodes": marked,
             "semantic_total": self.semantic.count(),
             "episodic_total": self.episodic.count(),

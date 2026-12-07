@@ -81,6 +81,7 @@ class BrainDashboardServer:
         on_copilot_challenge: Optional[Callable[[str, str], Dict[str, Any]]] = None,
         on_run_exam: Optional[Callable[[], Dict[str, Any]]] = None,
         on_mcw1_backlog: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_run_curriculum: Optional[Callable[[], Dict[str, Any]]] = None,
         transcript_path: Optional[Path] = None,
     ) -> None:
         self.host = host
@@ -93,6 +94,7 @@ class BrainDashboardServer:
         self.on_copilot_challenge = on_copilot_challenge
         self.on_run_exam = on_run_exam
         self.on_mcw1_backlog = on_mcw1_backlog
+        self.on_run_curriculum = on_run_curriculum
         self._lock = threading.RLock()
         self._state: Dict[str, Any] = {}
         self._cam_jpg: bytes = b""
@@ -239,6 +241,9 @@ class BrainDashboardServer:
                 elif self.path == "/api/copilot/mcw1":
                     res = MCW1Runner(on_backlog=parent.on_mcw1_backlog).run()
                     self._send_json(200, res)
+                elif self.path == "/api/copilot/curriculum":
+                    res = parent.on_run_curriculum() if parent.on_run_curriculum else {"ok": False, "error": "no_curriculum_hook"}
+                    self._send_json(200, res)
                 elif self.path.startswith("/api/cam.jpg"):
                     with parent._lock:
                         img = parent._cam_jpg
@@ -256,6 +261,9 @@ class BrainDashboardServer:
                     self._send_json(200, AuditChecklistV1().run_audit(st))
                 elif self.path == "/api/copilot/mcw1":
                     res = MCW1Runner(on_backlog=parent.on_mcw1_backlog).run()
+                    self._send_json(200, res)
+                elif self.path == "/api/copilot/curriculum":
+                    res = parent.on_run_curriculum() if parent.on_run_curriculum else {"ok": False, "error": "no_curriculum_hook"}
                     self._send_json(200, res)
                 else:
                     body = _HTML.encode("utf-8")
@@ -381,6 +389,9 @@ class BrainDashboardServer:
                     self._send_json(200, AuditChecklistV1().run_audit(st))
                 elif self.path == "/api/copilot/mcw1":
                     res = MCW1Runner(on_backlog=parent.on_mcw1_backlog).run()
+                    self._send_json(200, res)
+                elif self.path == "/api/copilot/curriculum":
+                    res = parent.on_run_curriculum() if parent.on_run_curriculum else {"ok": False, "error": "no_curriculum_hook"}
                     self._send_json(200, res)
                 else:
                     self.send_response(404)

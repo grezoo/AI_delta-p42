@@ -1082,3 +1082,50 @@ def test_visual_empathy_and_face_emotion_persistence(tmp_path):
     assert len(seen_msgs) >= 1
     assert "nyugodt, empatikus" in seen_msgs[0][0]["content"]
     assert saved_emotions and saved_emotions[0][0] == "Grezó (0.91)"
+
+
+def test_autonomous_curriculum_escalates_levels_1_to_4_and_sleeps_validated_only(tmp_path):
+    """AZR+OpenEvolve curriculum escalates L1->L4, and sleep 2PC promotes ONLY validated gain>0 memories."""
+    from nursery.autonomous_curriculum import AutonomousCurriculum
+    from nursery.hybrid_memory import HybridMemorySystem
+    from nursery.safety_guard import SafetyGuard
+    from nursery.skill_sandbox import SkillSandbox
+
+    curr = AutonomousCurriculum(
+        state_path=tmp_path / "curr.json",
+        db_path=tmp_path / "prog_db.json",
+    )
+    sbx = SkillSandbox(safety_guard=SafetyGuard(workspace_root=tmp_path))
+    levels_seen = []
+    for _ in range(4):
+        step = curr.run_step(sandbox=sbx)
+        levels_seen.append(step["level"])
+        assert step["passed"] is True
+    assert levels_seen == [1, 2, 3, 4]
+    assert len(curr.program_db.entries) == 4
+
+    # Sleep consolidation must skip unvalidated high-salience noise and promote ONLY validated gain>0
+    mem = HybridMemorySystem(store_dir=tmp_path / "mem")
+    mem.record_experience(
+        source="noise_probe",
+        topic="zaj",
+        summary="Zajos nem validált próbálkozás magas salience mellett",
+        outcome_status="neutral",
+        salience=0.95,
+        metadata={"validated": False, "capability_gain": 0.0},
+    )
+    mem.record_experience(
+        source="curriculum",
+        topic="Level 4",
+        summary="Validált Python median algoritmus a sandboxban átment",
+        outcome_status="success",
+        salience=0.80,
+        metadata={"validated": True, "capability_gain": 1.0},
+    )
+    sleep_res = mem.consolidate_sleep_2pc()
+    assert sleep_res["status"] == "COMMITTED"
+    assert sleep_res["skipped_unvalidated"] >= 1
+    assert sleep_res["promoted_semantic"] == 1
+    hits = mem.semantic.query(None, query_text="Validált Python median", top_k=5)
+    assert mem.semantic.count() == 1
+    assert any("Validált Python median" in h.text for h in hits)

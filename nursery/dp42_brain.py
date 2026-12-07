@@ -79,6 +79,7 @@ from nursery.skill_registry import DEFAULT_SKILLS_ROOT, SkillRegistry
 from nursery.skill_sandbox import SkillSandbox
 from nursery.skill_synthesizer import SkillSynthesizer
 from nursery.vocab_learner import VocabLearner
+from nursery.autonomous_curriculum import AutonomousCurriculum
 from nursery.teacher_protocol import evaluate_remediation_mode, record_research_roi
 from nursery.working_memory import GPUArbiter, TaskFrame, WorkingMemoryStack
 from tools.dev_advisor_bridge import AdvisorPurpose, AdvisorRequest, DEFAULT_CACHE_PATH, DevAdvisorBridge
@@ -327,6 +328,10 @@ class SovereignBrain:
             forage_fn=self._curiosity_forage_guarded,
             record_memory_fn=lambda k, s: self.hybrid_memory.record_experience(source="curiosity", topic=k, summary=s, importance=0.88),
             on_backlog=_on_exam_backlog,
+        )
+        self.autonomous_curriculum = AutonomousCurriculum(
+            state_path=eff_mem_dir / "curriculum_state.json",
+            db_path=eff_mem_dir / "program_database.json",
         )
         self._last_teacher_exam_ts: float = 0.0
         self.semantic_store = SemanticVectorStore(store_dir=eff_mem_dir)
@@ -1103,6 +1108,21 @@ class SovereignBrain:
             es = self._latest_epistemic_summary
         exp_rec = self.experiment_lab.run_iteration(epistemic_query=eq, epistemic_summary=es)
         self._untested_forage_count = 0
+        try:
+            c_step = self.autonomous_curriculum.run_step(sandbox=self.skill_sandbox)
+            self.hybrid_memory.record_experience(
+                source="curriculum",
+                topic=f"Level {c_step['level']}",
+                summary=f"Curriculum L{c_step['level']} ({c_step['detail']}): score={c_step['score']}",
+                goal_type="LEARNING",
+                action_taken="curriculum_step",
+                strategy_id="azr_openevolve",
+                outcome_status="success" if c_step["passed"] else "neutral",
+                salience=0.72 if c_step["passed"] else 0.45,
+                metadata={"validated": c_step["validated"], "capability_gain": c_step["capability_gain"]},
+            )
+        except Exception:
+            pass
         self._publish_packet(
             "ExperimentLab",
             "PFC",
@@ -1515,7 +1535,19 @@ class SovereignBrain:
             capability_gain=cap_gain,
             audit_impact=0.2 if cur_ev.get("validated") else 0.0,
         )
-        return {"mcw1": mcw_res, "curiosity": cur_ev, "roi": roi_res}
+        curr_step = self.autonomous_curriculum.run_step(sandbox=self.skill_sandbox)
+        self.hybrid_memory.record_experience(
+            source="curriculum",
+            topic=f"Level {curr_step['level']}",
+            summary=f"Repair+Curriculum L{curr_step['level']}: {curr_step['detail']}",
+            goal_type="REPAIR",
+            action_taken="curriculum_step",
+            strategy_id="azr_openevolve",
+            outcome_status="success" if curr_step["passed"] else "neutral",
+            salience=0.80 if curr_step["passed"] else 0.45,
+            metadata={"validated": curr_step["validated"], "capability_gain": curr_step["capability_gain"]},
+        )
+        return {"mcw1": mcw_res, "curiosity": cur_ev, "roi": roi_res, "curriculum": curr_step}
 
     def _run_epistemic_search(self, query: str, force: bool = False, human_override: bool = False) -> None:
         if not human_override and (self._repair_mode or not self._research_allowed):
